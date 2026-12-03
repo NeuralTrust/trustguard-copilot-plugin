@@ -8,13 +8,76 @@ completions do not expose hooks and are outside this plugin's scope.
 
 | Copilot hook | TrustGuard evaluation | Control |
 | --- | --- | --- |
-| `userPromptSubmitted` | LLM input | Audit/evaluate; Copilot discards command-hook output |
+| `userPromptTransformed` | LLM input (the user-authored prompt) | On block, replaces the model-facing text with a policy notice |
 | `preToolUse` | Shell input or MCP `tools/call` | `allow`, `ask`, or `deny` |
 | `postToolUse` | MCP-style tool result | Marks blocked/sensitive output as untrusted context |
 
-The complete hook stdin JSON is preserved in `attributes.copilot`. The source is
+The plugin does not register `userPromptSubmitted`. Copilot drops command-hook
+output for that event, including `decision: "block"`, so it cannot change what
+the model sees. Registering it next to `userPromptTransformed` would store two
+prompt events for every message. `userPromptTransformed` is the event the
+plugin sends: its `modifiedTransformedPrompt` output is what Copilot substitutes
+before the model call. The collector still evaluates `userPromptSubmitted` when
+an MDM policy hook invokes it; that path stays audit-only. See
+[Enterprise deployment](./docs/enterprise.md).
+
+`userPromptTransformed` evaluates the user-authored `prompt` field. Copilot's
+schema defines that as the text after `userPromptSubmitted`, and
+`transformedPrompt` as the model-facing copy with runtime blocks added
+(`<current_datetime>`, `<system_reminder>`, and the session-state tags inside
+them). Those blocks contain context-window ids and similar values, which a
+data-loss policy flags on every turn, so they are not sent to TrustGuard.
+When `prompt` is absent the hook removes those well-formed Copilot blocks from
+`transformedPrompt` (or `transformed_prompt`) and evaluates what remains.
+Other tags are left as the user wrote them. A block still replaces the whole
+model-facing prompt. On a TrustGuard `block`, or when `fail_mode` is `closed`
+and the data plane errors or times out, the hook prints:
+
+```json
+{"modifiedTransformedPrompt":"[Message blocked by your organization's security policy]"}
+```
+
+On allow, including `fail_mode: open` after an error, it prints `{}` and
+Copilot keeps the transformed prompt. `ask` and report-only verdicts do not
+rewrite the prompt: this hook cannot raise an approval prompt. Set
+`transform_action` to `deny` to redact detector `transform` hits the same way.
+
+Hook metadata is preserved in `attributes.copilot`. Prompt and tool bodies are
+not copied there; they travel only in the evaluate payload. The source is
 stamped as `attributes.source.application=copilot-plugin`. `consumer_id` is
 sent only when configured explicitly.
+
+### Prompt blocking limits
+
+The hook contract was verified on Copilot CLI 1.0.115 and VS Code 1.147
+(Agent Host) with a plugin of this shape. CLI and VS Code versions earlier
+than those are untested.
+
+- The turn still runs. The model replies to the notice. This does not stop the
+  turn the way `decision: "block"` would, and command hooks cannot enforce that
+  decision on a prompt.
+- The original text stays in local session history (`user.message.content`). It
+  is not sent to the model. The notice stays in the conversation the model
+  sees, so a later turn may echo it.
+- Messages sent while the agent is busy (steering) skip this hook until VS Code
+  ships a runtime >= 1.0.115
+  ([github/copilot-cli#4640](https://github.com/github/copilot-cli/issues/4640);
+  the fix is in
+  [microsoft/vscode#350312](https://github.com/microsoft/vscode/pull/350312),
+  and the 1.149 release bundles SDK 2.0.3, but 1.149 is not released). Copilot
+  CLI >= 1.0.115 already runs the hook for those messages. Set VS Code
+  `chat.requestQueuing.defaultAction` to `"queue"` so a follow-up waits instead
+  of steering around the hook (ENG-1696).
+- Hooks are registered with `bash` and `powershell` only. Copilot's command-hook
+  schema has no `cmd` key (`bash`, `powershell`, and a cross-platform `command`
+  fallback). An unknown key can cause that hook item to be dropped.
+  `trustguard/hooks/trustguard-hook.cmd` is an unreferenced polyglot fallback,
+  not a schema field. Windows uses the `powershell` entry, as the other events do.
+- An editor extension that returns `decision: "block"` from
+  `onUserPromptSubmitted` was ruled out: it needs per-folder user approval,
+  cannot be pre-approved with MDM, and needs experimental mode in the CLI
+  ([github/copilot-cli#5575](https://github.com/github/copilot-cli/issues/5575)).
+  `COPILOT_ALLOW_ALL` would approve every tool, not just this hook.
 
 ## Install as a plugin
 
@@ -70,8 +133,9 @@ be governed by VS Code enterprise policy.
 
 Copilot cloud coding-agent jobs only load hooks committed under
 `.github/hooks/*.json`; they do not receive local plugins, user hooks, MDM
-files, or policy hooks. Reaching TrustGuard from cloud also requires an
-administrator firewall allow rule.
+files, or policy hooks, so this plugin's prompt redaction does not apply
+there. Reaching TrustGuard from cloud also requires an administrator firewall
+allow rule.
 
 ## Failure behavior
 
@@ -80,7 +144,9 @@ installation or execution fails. This prevents an incomplete personal install
 from bricking Copilot, whose `preToolUse` command hooks fail closed on non-zero
 exits. Enterprise policy hooks deny `preToolUse` and mark `postToolUse` output
 as untrusted if the collector process itself fails. TrustGuard's configured
-`fail_mode` controls normal data-plane errors returned by the collector.
+`fail_mode` controls normal data-plane errors returned by the collector. For
+`userPromptTransformed`, `closed` replaces the model-facing prompt with the
+policy notice; `open` leaves it unchanged.
 
 ## Development
 
