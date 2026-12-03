@@ -21,8 +21,15 @@ type hookInput struct {
 	Model          string `json:"model"`
 	PermissionMode string `json:"permission_mode"`
 
-	// UserPromptSubmit
-	Prompt string `json:"prompt"`
+	// UserPromptSubmit sends the user text in prompt. userPromptTransformed
+	// sends that same user-authored text in prompt, and the model-facing
+	// text in transformedPrompt. The latter wraps the user text in Copilot
+	// runtime blocks (<current_datetime>, <system_reminder>, ...). A block
+	// still replaces the whole transformed prompt. transformed_prompt is
+	// accepted when a host emits snake_case.
+	Prompt                 string `json:"prompt"`
+	TransformedPrompt      string `json:"transformedPrompt"`
+	TransformedPromptSnake string `json:"transformed_prompt"`
 
 	// PreToolUse / PostToolUse
 	ToolName     string          `json:"tool_name"`
@@ -42,15 +49,16 @@ type hookInput struct {
 // hookOutput supports Copilot-native flat decisions and VS Code-compatible
 // hookSpecificOutput decisions.
 type hookOutput struct {
-	Continue                 *bool               `json:"continue,omitempty"`
-	Decision                 string              `json:"decision,omitempty"`
-	Reason                   string              `json:"reason,omitempty"`
-	SystemMessage            string              `json:"systemMessage,omitempty"`
-	HookSpecificOutput       *hookSpecificOutput `json:"hookSpecificOutput,omitempty"`
-	PermissionDecision       string              `json:"permissionDecision,omitempty"`
-	PermissionDecisionReason string              `json:"permissionDecisionReason,omitempty"`
-	AdditionalContext        string              `json:"additionalContext,omitempty"`
-	ModifiedResult           any                 `json:"modifiedResult,omitempty"`
+	Continue                  *bool               `json:"continue,omitempty"`
+	Decision                  string              `json:"decision,omitempty"`
+	Reason                    string              `json:"reason,omitempty"`
+	SystemMessage             string              `json:"systemMessage,omitempty"`
+	HookSpecificOutput        *hookSpecificOutput `json:"hookSpecificOutput,omitempty"`
+	PermissionDecision        string              `json:"permissionDecision,omitempty"`
+	PermissionDecisionReason  string              `json:"permissionDecisionReason,omitempty"`
+	AdditionalContext         string              `json:"additionalContext,omitempty"`
+	ModifiedResult            any                 `json:"modifiedResult,omitempty"`
+	ModifiedTransformedPrompt string              `json:"modifiedTransformedPrompt,omitempty"`
 }
 
 type hookSpecificOutput struct {
@@ -66,6 +74,10 @@ const (
 	permissionDeny  = "deny"
 
 	askApprovalMessage = "A TrustGuard policy needs your approval to continue."
+
+	// blockedPromptNotice is the only user text the model receives when a
+	// prompt is denied. Copilot still runs the turn and answers this notice.
+	blockedPromptNotice = "[Message blocked by your organization's security policy]"
 )
 
 // verdict is the event-agnostic decision derived from an evaluate response.
@@ -107,6 +119,8 @@ func (in *hookInput) normalize(event string) {
 		switch event {
 		case "userPromptSubmitted":
 			in.HookEventName = "UserPromptSubmit"
+		case "userPromptTransformed":
+			in.HookEventName = "UserPromptTransformed"
 		case "preToolUse":
 			in.HookEventName = "PreToolUse"
 		case "postToolUse":
@@ -114,6 +128,10 @@ func (in *hookInput) normalize(event string) {
 		default:
 			in.HookEventName = event
 		}
+	}
+	// A payload may name the event itself, without the CLI argument.
+	if in.HookEventName == "userPromptTransformed" {
+		in.HookEventName = "UserPromptTransformed"
 	}
 	if in.SessionID == "" {
 		in.SessionID = in.NativeSessionID
@@ -165,13 +183,19 @@ func buildEvaluateRequest(cfg Config, in hookInput, hookAttrs map[string]any) (E
 	}
 
 	switch in.HookEventName {
-	case "UserPromptSubmit":
-		if strings.TrimSpace(in.Prompt) == "" {
+	case "UserPromptSubmit", "UserPromptTransformed":
+		// userPromptTransformed is judged on the user-authored prompt.
+		// Copilot's runtime wrappers are not user text and must not be sent.
+		text := in.Prompt
+		if in.HookEventName == "UserPromptTransformed" {
+			text = in.userAuthoredPrompt()
+		}
+		if strings.TrimSpace(text) == "" {
 			return base, false
 		}
 		base.Protocol = "llm"
 		base.Payload = map[string]any{
-			"messages": []any{map[string]any{"role": "user", "content": in.Prompt}},
+			"messages": []any{map[string]any{"role": "user", "content": text}},
 		}
 		return base, true
 
@@ -220,6 +244,102 @@ func buildEvaluateRequest(cfg Config, in hookInput, hookAttrs map[string]any) (E
 		return base, true
 	}
 	return base, false
+}
+
+// userAuthoredPrompt is the userPromptTransformed text to evaluate.
+// Copilot's schema puts the user text (after userPromptSubmitted) in
+// prompt, and the model-facing text in transformedPrompt. The model-facing
+// text adds runtime blocks such as <current_datetime> and <system_reminder>.
+// Those blocks carry context-window ids and other session state, which a
+// data-loss policy treats as sensitive, so every turn was blocked.
+//
+// prompt wins when Copilot sent it. Otherwise the runtime blocks are
+// removed from transformedPrompt. Unknown tags are kept: a user-written
+// <note> is not Copilot session state. Only a well-formed block is removed,
+// so an unclosed tag cannot swallow the rest of the prompt.
+func (in hookInput) userAuthoredPrompt() string {
+	if strings.TrimSpace(in.Prompt) != "" {
+		return in.Prompt
+	}
+	raw := in.TransformedPrompt
+	if strings.TrimSpace(raw) == "" {
+		raw = in.TransformedPromptSnake
+	}
+	return stripCopilotRuntimeContext(raw)
+}
+
+// copilotRuntimeTags are blocks the Copilot runtime inserts around a user
+// message. current_datetime is a clock. system_reminder, and the older
+// reminder name, wrap session state (context-window ids, SQL tables, todo
+// status, tool-list changes). The inner tags are listed too, in case a host
+// emits them without the wrapper. ide_selection and attached_files are not
+// listed: they can carry text the user attached.
+var copilotRuntimeTags = []string{
+	"current_datetime",
+	"system_reminder",
+	"reminder",
+	"context_window",
+	"sql_tables",
+	"todo_status",
+	"tools_changed_notice",
+}
+
+// stripCopilotRuntimeContext removes well-formed Copilot runtime blocks and
+// trims the separators the runtime puts around the user text. The user's own
+// newlines inside the remaining text are left as they are.
+func stripCopilotRuntimeContext(s string) string {
+	for _, tag := range copilotRuntimeTags {
+		s = stripWellFormedTag(s, tag)
+	}
+	return strings.TrimSpace(s)
+}
+
+// stripWellFormedTag removes each <tag>...</tag> whose close tag matches,
+// including nested copies of the same tag. An opener with no close tag is
+// left in place.
+func stripWellFormedTag(s, tag string) string {
+	open := "<" + tag + ">"
+	closeTag := "</" + tag + ">"
+	var b strings.Builder
+	rest := s
+	for {
+		i := strings.Index(rest, open)
+		if i < 0 {
+			b.WriteString(rest)
+			return b.String()
+		}
+		end, ok := matchingClose(rest, i, open, closeTag)
+		if !ok {
+			b.WriteString(rest[:i+len(open)])
+			rest = rest[i+len(open):]
+			continue
+		}
+		b.WriteString(rest[:i])
+		rest = rest[end:]
+	}
+}
+
+func matchingClose(s string, openAt int, open, closeTag string) (int, bool) {
+	depth := 1
+	pos := openAt + len(open)
+	for pos <= len(s) {
+		nextOpen := strings.Index(s[pos:], open)
+		nextClose := strings.Index(s[pos:], closeTag)
+		if nextClose < 0 {
+			return 0, false
+		}
+		if nextOpen >= 0 && nextOpen < nextClose {
+			depth++
+			pos += nextOpen + len(open)
+			continue
+		}
+		depth--
+		pos += nextClose + len(closeTag)
+		if depth == 0 {
+			return pos, true
+		}
+	}
+	return 0, false
 }
 
 // shellCommand returns the command line for Bash-like tool calls.
@@ -387,6 +507,15 @@ func allowOutput(in hookInput) hookOutput {
 // toHookOutput adapts a verdict to the GitHub Copilot event contract.
 func toHookOutput(in hookInput, v verdict) hookOutput {
 	switch in.HookEventName {
+	case "UserPromptTransformed":
+		// Copilot applies modifiedTransformedPrompt and then still runs the
+		// turn. Anything other than a deny leaves the model-facing text
+		// alone: this hook cannot ask the user to approve.
+		if v.permission == permissionDeny {
+			return hookOutput{ModifiedTransformedPrompt: blockedPromptNotice}
+		}
+		return hookOutput{}
+
 	case "UserPromptSubmit":
 		if in.native {
 			// Config-file userPromptSubmitted hooks are audit-only: Copilot
@@ -519,7 +648,7 @@ func stampToolName(attrs map[string]any, toolName string) {
 // on: the prompt, the tool's arguments, the tool's output, under both the VS Code-compatible and the native Copilot CLI names. The payload already carries them, the output clipped to
 // MaxContentBytes. A second copy under attributes.copilot would be stored as
 // sent, unclipped, and no detector reads attributes, so DLP would never mask it.
-var hookContentFields = []string{"prompt", "tool_input", "tool_response", "tool_result", "toolArgs", "toolResult"}
+var hookContentFields = []string{"prompt", "transformedPrompt", "transformed_prompt", "tool_input", "tool_response", "tool_result", "toolArgs", "toolResult"}
 
 // hookAttributes is the stdin JSON as a map so every field GitHub Copilot sent
 // (including ones this binary does not decode) travels in attributes.copilot,

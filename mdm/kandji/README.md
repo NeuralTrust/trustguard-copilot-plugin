@@ -23,3 +23,9 @@ and invoke `/usr/local/bin/trustguard-policy-hook`, whose body is embedded in th
 installer and kept in sync with `mdm/copilot/trustguard-policy-hook.sh` by CI.
 They protect Copilot CLI. VS Code discovers plugin/workspace hooks separately;
 use enterprise VS Code policy to prevent users from disabling hooks.
+
+`userPromptTransformed` is not installed as a policy hook. Whether Copilot CLI
+loads that event from `policy.d` has not been tested (it needs root), so the
+policy file stays on `userPromptSubmitted`, which Copilot treats as audit-only.
+The marketplace plugin is what redacts prompts. A Mac with both the policy hook
+and the plugin records two prompt events.

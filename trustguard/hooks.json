@@ -2,11 +2,11 @@
   "version": 1,
   "description": "TrustGuard AI firewall for GitHub Copilot lifecycle hooks",
   "hooks": {
-    "userPromptSubmitted": [
+    "userPromptTransformed": [
       {
         "type": "command",
-        "bash": "sh \"${PLUGIN_ROOT}/hooks/trustguard-hook.sh\" userPromptSubmitted",
-        "powershell": "& \"${PLUGIN_ROOT}/hooks/trustguard-hook.ps1\" -Event userPromptSubmitted",
+        "bash": "sh \"${PLUGIN_ROOT}/hooks/trustguard-hook.sh\" userPromptTransformed",
+        "powershell": "& \"${PLUGIN_ROOT}/hooks/trustguard-hook.ps1\" -Event userPromptTransformed",
         "timeoutSec": 30
       }
     ],

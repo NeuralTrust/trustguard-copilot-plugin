@@ -48,12 +48,37 @@ To cover them:
 4. Provide credentials through the approved GitHub environment mechanism.
 
 `preToolUse` fires in cloud jobs, but `ask` is treated as `deny` because no user
-is present. `userPromptSubmitted` command-hook output is ignored, so it is
-audit-only unless enforcement is implemented through the Copilot SDK.
+is present. `userPromptSubmitted` command-hook output is ignored. Prompt
+redaction uses `userPromptTransformed` (below). Cloud jobs do not load this
+plugin, so they stay audit-only unless a repository hook implements that event.
+
+## Prompt redaction
+
+The marketplace plugin registers `userPromptTransformed` and does not register
+`userPromptSubmitted`. A prompt then produces one TrustGuard event, and a block
+replaces the model-facing text before the model sees it. Limits, including
+versions before Copilot CLI 1.0.115 and VS Code 1.147, are in the root README.
+
+MDM policy hooks are unchanged. `mdm/copilot/policy-hooks.json` still audits
+`userPromptSubmitted` only. Whether Copilot honors `userPromptTransformed` from
+`/etc/github-copilot/policy.d/` (or the Windows policy directory) is unverified:
+loading that directory needs administrator rights, and this change does not
+claim that it works. The policy file therefore does not redact prompts. A
+machine that loads both the policy hook and the plugin records two prompt
+events (the policy audit, then the plugin redact). Deploy one of those prompt
+paths when a single event matters.
+
+If the collector process fails, the policy wrapper still answers `{}` for
+`userPromptSubmitted`, because Copilot discards that event's output. Do not
+point the policy file at `userPromptTransformed` until that failure path is
+tested; a crash there would also answer `{}` and would let the original prompt
+through.
 
 ## Coverage limits
 
-- Agent prompts and tool calls: covered by hooks.
+- Agent prompts: the plugin redacts a blocked prompt via `userPromptTransformed`
+  before the model call. Policy hooks remain audit-only on `userPromptSubmitted`.
+- Agent tool calls: covered by `preToolUse` and `postToolUse`.
 - Inline completions / ghost text: not exposed to hooks.
 - Tool output can only be marked as untrusted after execution; `postToolUse`
   cannot undo the call.

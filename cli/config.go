@@ -23,9 +23,10 @@ type Config struct {
 	// FailMode decides the verdict when TrustGuard is unreachable or errors:
 	// "open" allows, "closed" denies.
 	FailMode string `json:"fail_mode"`
-	// TransformAction maps a `transform` verdict (DLP found PII/secrets; hooks
-	// cannot rewrite content): "ask" (default), "deny" or "allow".
-	// PreToolUse emits permissionDecision "ask" so the host can confirm.
+	// TransformAction maps a `transform` verdict (DLP found PII/secrets):
+	// "ask" (default), "deny" or "allow". PreToolUse emits permissionDecision
+	// "ask" so the host can confirm. userPromptTransformed has no approval
+	// UI, so only "deny" replaces the model-facing prompt.
 	TransformAction string `json:"transform_action"`
 	// ReportNotice attaches a user-visible warning when findings are report-only.
 	ReportNotice *bool `json:"report_notice"`
@@ -195,9 +196,10 @@ func (c *Config) eventEnabled(name string) bool {
 	enabled, found := c.Events[name]
 	if !found {
 		aliases := map[string]string{
-			"UserPromptSubmit": "userPromptSubmitted",
-			"PreToolUse":       "preToolUse",
-			"PostToolUse":      "postToolUse",
+			"UserPromptSubmit":      "userPromptSubmitted",
+			"UserPromptTransformed": "userPromptTransformed",
+			"PreToolUse":            "preToolUse",
+			"PostToolUse":           "postToolUse",
 		}
 		enabled, found = c.Events[aliases[name]]
 	}
