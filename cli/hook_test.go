@@ -7,15 +7,21 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
 func testConfig(url string) Config {
-	cfg := Config{DataURL: url, APIKey: "tgk_test", ConsumerID: "copilot:test"}
+	cfg := Config{DataURL: url, APIKey: "tgk_test", ConsumerID: "copilot:test", Broker: "off"}
 	cfg.applyDefaults()
 	return cfg
+}
+
+// noBroker is a broker endpoint where no TrustSensor broker listens.
+func noBroker(t *testing.T) string {
+	return filepath.Join(t.TempDir(), "broker.sock")
 }
 
 func stubGuard(t *testing.T, response EvaluateResponse) (*httptest.Server, *map[string]any) {
@@ -340,7 +346,8 @@ func TestPostToolUseGateAskDoesNotBlock(t *testing.T) {
 }
 
 func TestMissingAPIKeyAllows(t *testing.T) {
-	cfg := Config{}
+	// No key and no TrustSensor broker on the device.
+	cfg := Config{BrokerEndpoint: noBroker(t)}
 	cfg.applyDefaults()
 	out := invokeHook(t, cfg, map[string]any{
 		"hook_event_name": "UserPromptSubmit",
@@ -352,7 +359,7 @@ func TestMissingAPIKeyAllows(t *testing.T) {
 }
 
 func TestMissingAPIKeyDeniesWhenFailClosed(t *testing.T) {
-	cfg := Config{FailMode: "closed"}
+	cfg := Config{FailMode: "closed", BrokerEndpoint: noBroker(t)}
 	cfg.applyDefaults()
 	out := invokeHook(t, cfg, map[string]any{
 		"hook_event_name": "PreToolUse",
@@ -693,14 +700,14 @@ func TestUserPromptTransformedFailClosedOnTimeout(t *testing.T) {
 }
 
 func TestUserPromptTransformedMissingKeyRespectsFailMode(t *testing.T) {
-	openCfg := Config{}
+	openCfg := Config{BrokerEndpoint: noBroker(t)}
 	openCfg.applyDefaults()
 	out, raw := invokeHookEvent(t, openCfg, "userPromptTransformed", transformedPromptInput("hello", "hello"))
 	if out.ModifiedTransformedPrompt != "" || strings.TrimSpace(raw) != "{}" {
 		t.Fatalf("missing key with fail-open must allow, got %s %+v", raw, out)
 	}
 
-	closedCfg := Config{FailMode: "closed"}
+	closedCfg := Config{FailMode: "closed", BrokerEndpoint: noBroker(t)}
 	closedCfg.applyDefaults()
 	out, _ = invokeHookEvent(t, closedCfg, "userPromptTransformed", transformedPromptInput("hello", "secret plan"))
 	if out.ModifiedTransformedPrompt != blockedPromptNotice {

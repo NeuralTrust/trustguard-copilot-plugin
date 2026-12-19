@@ -7,7 +7,9 @@ description: Verify and configure TrustGuard lifecycle hooks for GitHub Copilot 
 
 1. Verify `trustguard-copilot version` succeeds.
 2. Verify `~/.trustguard/copilot.json` exists for local installs, or that the
-   enterprise file exists at the platform TrustGuard support path.
+   enterprise file exists at the platform TrustGuard support path. Where the
+   TrustSensor endpoint agent serves Copilot, the hook evaluates through it
+   and needs no key: ask IT before adding one.
 3. Confirm the plugin is enabled and `hooks.json` registers
    `userPromptTransformed`, `preToolUse`, and `postToolUse`.
    It must not also register `userPromptSubmitted`, or every prompt is stored
