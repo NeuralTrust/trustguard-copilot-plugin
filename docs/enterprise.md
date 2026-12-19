@@ -30,6 +30,13 @@ with a `Test-Path` guard.
 
 `make policy-hook-test` covers both branches.
 
+On devices with the TrustSensor endpoint agent, the collector evaluates
+through the agent's broker and the key is a fallback only; a fleet where every
+device runs the agent can ship `{"broker": "auto", "fail_mode": "closed"}`
+without a key (README, "With the TrustSensor endpoint agent"). Without a key,
+a device whose agent does not serve Copilot applies `fail_mode`, as an
+install without a key always has.
+
 ## VS Code Agent mode
 
 Install the TrustGuard plugin from the organization marketplace. Agent hooks

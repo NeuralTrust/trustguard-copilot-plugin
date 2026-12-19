@@ -148,25 +148,36 @@ func (in *hookInput) normalize(event string) {
 }
 
 func decideEvent(cfg Config, in hookInput, hookAttrs map[string]any) hookOutput {
-	if cfg.APIKey == "" {
-		return failModeOutput(cfg, in, fmt.Errorf("TRUSTGUARD_API_KEY missing"))
-	}
-	if !cfg.eventEnabled(in.HookEventName) {
-		return allowOutput(in)
-	}
-
-	req, ok := buildEvaluateRequest(cfg, in, hookAttrs)
-	if !ok {
-		return allowOutput(in)
-	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.timeout())
 	defer cancel()
-	res, err := newGuardClient(cfg).Evaluate(ctx, req)
+	client := newGuardClient(cfg)
+
+	if !cfg.eventEnabled(in.HookEventName) {
+		return skipOutput(ctx, cfg, client, in)
+	}
+	req, ok := buildEvaluateRequest(cfg, in, hookAttrs)
+	if !ok {
+		return skipOutput(ctx, cfg, client, in)
+	}
+
+	// Without a key and without a broker that serves this hook, Evaluate
+	// returns errNoKey: the fail mode, as for a missing key before the broker.
+	res, err := client.Evaluate(ctx, req)
 	if err != nil {
 		return failModeOutput(cfg, in, err)
 	}
 	return toHookOutput(in, applyVerdict(cfg, res))
+}
+
+// skipOutput answers an event the hook does not evaluate (disabled, or
+// nothing to score). An install that cannot evaluate at all, with no API key
+// and no TrustSensor broker serving this hook, applies the fail mode to every
+// event, as it did before the broker; otherwise the event is allowed.
+func skipOutput(ctx context.Context, cfg Config, client *guardClient, in hookInput) hookOutput {
+	if cfg.APIKey == "" && !client.servedByBroker(ctx) {
+		return failModeOutput(cfg, in, errNoKey)
+	}
+	return allowOutput(in)
 }
 
 // buildEvaluateRequest maps one GitHub Copilot event onto the /v1/evaluate contract.

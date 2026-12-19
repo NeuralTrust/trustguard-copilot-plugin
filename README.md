@@ -113,6 +113,30 @@ Environment variables override user configuration:
 - `TRUSTGUARD_TIMEOUT_MS`
 - `TRUSTGUARD_TRANSFORM_ACTION` (`ask`, `deny`, or `allow`)
 - `TRUSTGUARD_CONSUMER_ID`
+- `TRUSTGUARD_BROKER` (`auto` or `off`)
+
+## With the TrustSensor endpoint agent
+
+Where the TrustSensor endpoint agent runs, the hook evaluates through its
+local broker (`/var/run/trustsensor/broker.sock` on macOS,
+`/run/trustsensor/broker.sock` on Linux, `\\.\pipe\TrustSensor.Broker` on
+Windows) before anything else. The agent authenticates the device to
+TrustGuard and states who ran the hook (the MDM email of the OS account), so
+the device needs no `tgk_…` key. The broker evaluates in the team's GitHub
+Copilot integration, the one a `tgk_…` key would belong to. Copilot CLI and
+VS Code Agent mode both go through it.
+
+| The broker | The hook |
+| --- | --- |
+| Serves Copilot | Uses TrustGuard's answer; a TrustGuard error applies `fail_mode` |
+| Is absent, or answers `not_configured` | Evaluates with `api_key` as before; without one, applies `fail_mode` as before |
+| Answers `unavailable` | Applies `fail_mode` (it does not fall back to the key) |
+
+The hook uses the socket only if root owns it and its directory; on Windows,
+only a pipe the system owns. It never sends its `api_key` to the broker.
+`"broker": "off"` (or `TRUSTGUARD_BROKER=off`) always uses the key. A
+`broker` setting in the managed file locks it, as `api_key` does. Agent side:
+TrustSensor `docs/broker.md`.
 
 ## Enterprise deployment
 
