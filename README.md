@@ -170,7 +170,10 @@ no binary can run (first run while the download is in progress, unsupported
 OS or architecture, missing checksum, unwritable install directory) follows
 `fail_mode`, resolved as the binary does: with `fail_mode: closed` it emits the
 same deny output as the binary for `userPromptTransformed`, `preToolUse` and
-`postToolUse`; otherwise it prints `{}` and Copilot allows the event. Enterprise policy hooks deny `preToolUse` and mark `postToolUse` output
+`postToolUse`; otherwise it prints `{}` and Copilot allows the event. With
+`fail_mode: closed` and no binary that can run, every event stays denied.
+
+Enterprise policy hooks deny `preToolUse` and mark `postToolUse` output
 as untrusted if the collector process itself fails. TrustGuard's configured
 `fail_mode` controls normal data-plane errors returned by the collector. For
 `userPromptTransformed`, `closed` replaces the model-facing prompt with the

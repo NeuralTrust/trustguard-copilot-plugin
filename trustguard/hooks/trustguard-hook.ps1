@@ -31,8 +31,8 @@ function Invoke-Hook([string]$Exe) {
 
 function Get-ConfigValue([string]$Path, [string]$Key) {
     try {
-        if ($Path -and (Test-Path $Path)) {
-            $value = (Get-Content -Raw -Path $Path | ConvertFrom-Json).$Key
+        if ($Path -and (Test-Path -LiteralPath $Path)) {
+            $value = (Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json).$Key
             if ($value) { return [string]$value }
         }
     } catch {}
@@ -53,7 +53,7 @@ function Test-FailModeClosed {
         if ($userMode) { $mode = $userMode }
         if ($env:TRUSTGUARD_FAIL_MODE) { $mode = $env:TRUSTGUARD_FAIL_MODE }
     }
-    return ($mode -eq 'closed')
+    return ($mode -ceq 'closed')
 }
 
 # Answers an event the bootstrap cannot evaluate. Under fail_mode closed it
