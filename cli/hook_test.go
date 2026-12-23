@@ -222,28 +222,109 @@ func TestMCPCallName(t *testing.T) {
 	}
 }
 
-func TestPreToolUseTransformAskEmitsAsk(t *testing.T) {
-	srv, captured := stubGuard(t, EvaluateResponse{
-		Status: "transform",
-		Findings: []Finding{{
-			Source: FindingSource{Kind: "detector", DetectorName: "dlp"},
-			Signal: &FindingSignal{Type: "secret", Confidence: 0.9},
-		}},
+func TestPreToolUseTransformDeniesOnVSCodeHook(t *testing.T) {
+	srv, _ := stubGuard(t, EvaluateResponse{
+		Status:             "transform",
+		TransformedPayload: map[string]any{"input": "echo [REDACTED]"},
 	})
 	cfg := testConfig(srv.URL)
-	cfg.TransformAction = "ask"
+	cfg.TransformAction = "allow"
 	out := invokeHook(t, cfg, map[string]any{
 		"hook_event_name": "PreToolUse",
 		"tool_name":       "Bash",
 		"tool_input":      map[string]any{"command": "echo sk-test"},
 		"session_id":      "thr_1",
 	})
-	if out.HookSpecificOutput == nil || out.HookSpecificOutput.PermissionDecision != "ask" {
-		t.Fatalf("expected PreToolUse ask, got %+v", out)
+	if out.HookSpecificOutput == nil || out.HookSpecificOutput.PermissionDecision != "deny" || out.ModifiedArgs != nil {
+		t.Fatalf("expected deny, got %+v", out)
 	}
-	attrs := (*captured)["attributes"].(map[string]any)
-	if attrs["tool"].(map[string]any)["name"] != "Bash" {
-		t.Fatalf("expected attributes.tool.name=Bash, got %v", attrs)
+}
+
+func mcpMask(args any) map[string]any {
+	return map[string]any{"params": map[string]any{"name": "lookup", "arguments": args}}
+}
+
+func TestNativePreToolUseTransformAppliesModifiedArgs(t *testing.T) {
+	for name, tc := range map[string]struct {
+		args   any
+		masked map[string]any
+		want   map[string]any
+	}{
+		"mcp object":      {map[string]any{"q": "sk-test"}, mcpMask(map[string]any{"q": "[REDACTED]"}), map[string]any{"q": "[REDACTED]"}},
+		"mcp json string": {`{"q":"sk-test"}`, mcpMask(map[string]any{"q": "[REDACTED]"}), map[string]any{"q": "[REDACTED]"}},
+	} {
+		srv, _ := stubGuard(t, EvaluateResponse{Status: "transform", TransformedPayload: tc.masked})
+		cfg := testConfig(srv.URL)
+		cfg.TransformAction = "ask"
+		out, _ := invokeHookEvent(t, cfg, "preToolUse", map[string]any{
+			"toolName": "mcp__srv__lookup", "toolArgs": tc.args, "sessionId": "s_1",
+		})
+		got, _ := json.Marshal(out.ModifiedArgs)
+		want, _ := json.Marshal(tc.want)
+		if string(got) != string(want) || out.PermissionDecision != "" {
+			t.Errorf("%s: modifiedArgs = %s (decision %q), want %s", name, got, out.PermissionDecision, want)
+		}
+	}
+}
+
+func TestNativePreToolUseTransformDeniesShell(t *testing.T) {
+	for name, args := range map[string]any{
+		"object":      map[string]any{"command": "echo sk-test"},
+		"json string": `{"command":"echo sk-test"}`,
+	} {
+		srv, _ := stubGuard(t, EvaluateResponse{Status: "transform", TransformedPayload: map[string]any{"input": "echo [REDACTED]"}})
+		out, _ := invokeHookEvent(t, testConfig(srv.URL), "preToolUse", map[string]any{
+			"toolName": "bash", "toolArgs": args, "sessionId": "s_1",
+		})
+		if out.PermissionDecision != "deny" || out.ModifiedArgs != nil {
+			t.Fatalf("%s: expected deny, got %+v", name, out)
+		}
+	}
+}
+
+func TestNativePreToolUseTransformWithoutUsablePayloadDenies(t *testing.T) {
+	for name, payload := range map[string]map[string]any{
+		"missing":    nil,
+		"wrong type": {"params": map[string]any{"arguments": 42}},
+		"empty":      mcpMask(map[string]any{}),
+		"null":       mcpMask(nil),
+	} {
+		srv, _ := stubGuard(t, EvaluateResponse{Status: "transform", TransformedPayload: payload})
+		out, _ := invokeHookEvent(t, testConfig(srv.URL), "preToolUse", map[string]any{
+			"toolName": "mcp__srv__lookup", "toolArgs": map[string]any{"q": "sk-test"}, "sessionId": "s_1",
+		})
+		if out.PermissionDecision != "deny" || out.ModifiedArgs != nil {
+			t.Fatalf("%s: expected deny, got %+v", name, out)
+		}
+	}
+}
+
+func TestNativePostToolUseTransformAppliesModifiedResult(t *testing.T) {
+	srv, _ := stubGuard(t, EvaluateResponse{
+		Status: "transform",
+		TransformedPayload: map[string]any{"result": map[string]any{"content": []any{
+			map[string]any{"type": "text", "text": "token [REDACTED]"},
+		}}},
+	})
+	out, _ := invokeHookEvent(t, testConfig(srv.URL), "postToolUse", map[string]any{
+		"toolName": "bash", "toolArgs": `{"command":"cat k"}`, "sessionId": "s_1",
+		"toolResult": map[string]any{"resultType": "success", "textResultForLlm": "token sk-test"},
+	})
+	got, _ := json.Marshal(out.ModifiedResult)
+	if string(got) != `{"resultType":"success","textResultForLlm":"token [REDACTED]"}` {
+		t.Fatalf("modifiedResult = %s", got)
+	}
+}
+
+func TestNativePostToolUseTransformWithoutPayloadIsUntrusted(t *testing.T) {
+	srv, _ := stubGuard(t, EvaluateResponse{Status: "transform"})
+	out, _ := invokeHookEvent(t, testConfig(srv.URL), "postToolUse", map[string]any{
+		"toolName": "bash", "toolArgs": `{"command":"cat k"}`, "sessionId": "s_1",
+		"toolResult": map[string]any{"resultType": "success", "textResultForLlm": "token sk-test"},
+	})
+	got, _ := json.Marshal(out.ModifiedResult)
+	if !strings.Contains(string(got), "redacted by TrustGuard") || !strings.Contains(out.AdditionalContext, "untrusted") {
+		t.Fatalf("expected the untrusted flag, got %+v", out)
 	}
 }
 
@@ -271,21 +352,6 @@ func TestPreToolUseGateAskEmitsAsk(t *testing.T) {
 	}
 	if strings.Contains(got, "gate_ask") {
 		t.Fatalf("internal signal type must not appear in the prompt, got %q", got)
-	}
-}
-
-func TestPreToolUseTransformDenyBlocks(t *testing.T) {
-	srv, _ := stubGuard(t, EvaluateResponse{Status: "transform"})
-	cfg := testConfig(srv.URL)
-	cfg.TransformAction = "deny"
-	out := invokeHook(t, cfg, map[string]any{
-		"hook_event_name": "PreToolUse",
-		"tool_name":       "Bash",
-		"tool_input":      map[string]any{"command": "echo sk-test"},
-		"session_id":      "thr_1",
-	})
-	if out.HookSpecificOutput == nil || out.HookSpecificOutput.PermissionDecision != "deny" {
-		t.Fatalf("expected deny, got %+v", out)
 	}
 }
 
@@ -924,13 +990,18 @@ func TestUserPromptTransformedAskDoesNotRewrite(t *testing.T) {
 	}
 }
 
-func TestUserPromptTransformedTransformDenyRewrites(t *testing.T) {
-	srv, _ := stubGuard(t, EvaluateResponse{Status: "transform"})
-	cfg := testConfig(srv.URL)
-	cfg.TransformAction = "deny"
-	out, _ := invokeHookEvent(t, cfg, "userPromptTransformed", transformedPromptInput("sk-test", "sk-test"))
-	if out.ModifiedTransformedPrompt != blockedPromptNotice {
-		t.Fatalf("transform deny must replace the prompt, got %+v", out)
+func TestUserPromptTransformedTransformDenies(t *testing.T) {
+	for _, action := range []string{"ask", "allow", "deny", ""} {
+		srv, _ := stubGuard(t, EvaluateResponse{
+			Status:             "transform",
+			TransformedPayload: map[string]any{"messages": []any{map[string]any{"role": "user", "content": "[REDACTED]"}}},
+		})
+		cfg := testConfig(srv.URL)
+		cfg.TransformAction = action
+		out, _ := invokeHookEvent(t, cfg, "userPromptTransformed", transformedPromptInput("sk-test", "sk-test"))
+		if out.ModifiedTransformedPrompt != blockedPromptNotice {
+			t.Fatalf("%q: a masked prompt must be replaced by the notice, got %+v", action, out)
+		}
 	}
 }
 
