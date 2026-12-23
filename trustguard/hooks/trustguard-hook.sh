@@ -12,18 +12,18 @@
 # The VERSION and SHA256_* table are updated per release.
 set -u
 
-VERSION="0.1.4"
+VERSION="0.1.5"
 EVENT="${1:-}"
 BASE_URL="${TRUSTGUARD_COPILOT_DOWNLOAD_BASE:-https://github.com/NeuralTrust/trustguard-copilot-plugin/releases/download}"
 BIN_DIR="${TRUSTGUARD_COPILOT_BIN_DIR:-$HOME/.trustguard/bin}"
 
 # Per-platform SHA-256 of the release binaries (filled per release).
-SHA256_darwin_amd64="cdd09d2bebac4529ddbd980033d205ad041d48b9381b4778d7dbecaf63eec8e2"
-SHA256_darwin_arm64="ee7429dc596a1ed929f3ca65b56f025fe225c27c8381a095c98722241f8e1538"
-SHA256_linux_amd64="6a062381eccba28c9dad867d75cfa3724cdd2ed01c5f0a1cce315c7a771b3a0a"
-SHA256_linux_arm64="01db20c703550e9a2d9bfad965b675e98d2e14947198fcd02b7974525d670ab2"
-SHA256_windows_amd64="fb4c5c1c9352a85025115123efa8b77266b2cbadf9a7a03d8ca47547fd6425f9"
-SHA256_windows_arm64="2523fb30b1aa4398a44a48d17fd4f362c41cb794c03ce73f9da9881f88e07f9b"
+SHA256_darwin_amd64="26c89a9a42dc7361be97c1ccbb4ac26756e3d395c12a8c119d264a33537b8c01"
+SHA256_darwin_arm64="0367e857c549bb90ac2012ecbe7a636115fe0de36e50ceb5121076f7d1ba3d35"
+SHA256_linux_amd64="ebefb53174422e1c689b266378f2026d3e6a466ac8f50ccbd1be0e0bd218c4e4"
+SHA256_linux_arm64="70d154970672a7e6bbe0b0112efa514d84be8163510fa3f8f12f250f4695a781"
+SHA256_windows_amd64="c9f1d738e3af9194679642651466b2df632e5498415b5aac599bfb763c24d6a1"
+SHA256_windows_arm64="8c04f53b7820a35cb6b8fd317849bfd03cfd61fac8df7583c828a60ffbe73c8f"
 
 # json_field FILE KEY prints the first string value of KEY in FILE, or nothing.
 json_field() {
