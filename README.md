@@ -37,11 +37,32 @@ and the data plane errors or times out, the hook prints:
 {"modifiedTransformedPrompt":"[Message blocked by your organization's security policy]"}
 ```
 
+When TrustGuard gives a reason for the block, the notice carries it:
+`[Message blocked by your organization's security policy: <reason>]`. The
+person sees nothing from this hook, so the model's answer is how they learn why.
+
 On allow, including `fail_mode: open` after an error, it prints `{}` and
 Copilot keeps the transformed prompt. `ask` and report-only verdicts do not
 rewrite the prompt: this hook cannot raise an approval prompt. A mask
 (`transform`) verdict is treated as a block on the prompt: Copilot cannot rewrite
 it, so the original text is never forwarded.
+
+### What the person and the model see
+
+| TrustGuard answers | Text |
+| --- | --- |
+| `block` on a tool call | `TrustGuard blocked this action: <reason>`, for the person and the model |
+| `block` on a tool result | The same text and an instruction to treat the result as untrusted, for the model. The native event also replaces the result with `[Tool result redacted by TrustGuard]` |
+| `block` on a prompt | The policy notice above, for the model only. The VS Code-compatible `UserPromptSubmit`, which this plugin does not register, answers with the text of a tool call |
+| `ask` on a tool call | `TrustGuard needs your approval: <reason>`, in the approval dialog. Without a person to ask (`copilot -p`), Copilot denies the call and the model gets the text |
+
+The reason is `evidence.reason` of the first finding that decided and has one,
+on one printable line of at most 1 KiB. It can name the Control or the asset
+that blocked. Without a reason the texts are `TrustGuard blocked this action`,
+`A TrustGuard policy needs your approval to continue.` and the notice without
+one. Self-hosted TrustGuard older than v0.51.1 does not mark the controls that
+did not run, so their internal code can show as the reason. Masks and
+report-only findings still name the control or the detector.
 
 ### Mask (`transform`) verdicts
 

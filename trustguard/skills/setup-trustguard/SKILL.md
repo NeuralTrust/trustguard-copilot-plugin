@@ -21,9 +21,12 @@ description: Verify and configure TrustGuard lifecycle hooks for GitHub Copilot 
    TrustGuard with `attributes.source.application=copilot-plugin`.
    The prompt row is the `userPromptTransformed` event. A blocked prompt is
    replaced, before the model sees it, with
-   `[Message blocked by your organization's security policy]`. The turn still
-   runs, and the original text remains in local session history. The notice
-   stays in the conversation, so a later turn may echo it.
+   `[Message blocked by your organization's security policy: <reason>]`, or the
+   same notice without a reason when TrustGuard gives none. The turn still runs,
+   and the original text remains in local session history. The notice stays in
+   the conversation, so a later turn may echo it.
+   A blocked tool call shows `TrustGuard blocked this action: <reason>`, and an
+   approval shows `TrustGuard needs your approval: <reason>`.
 5. Never print or copy the collector API key.
 
 For enterprise Copilot CLI deployments, verify the administrator policy hook

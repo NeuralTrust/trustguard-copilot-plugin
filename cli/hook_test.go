@@ -194,14 +194,14 @@ func TestMCPPreToolUseStripsConnectorPrefix(t *testing.T) {
 	}
 }
 
-func TestPrimaryReasonPrefersGateNameOverInternalSignal(t *testing.T) {
-	got := primaryReason([]Finding{{
+func TestFindingLabelPrefersGateNameOverInternalSignal(t *testing.T) {
+	got := findingLabel([]Finding{{
 		Source:  FindingSource{Kind: "gate", GateName: "Rule 1"},
 		Signal:  &FindingSignal{Type: "gate_ask"},
 		Outcome: &FindingOutcome{Action: "ask"},
 	}})
 	if got != "Rule 1" {
-		t.Fatalf("primaryReason = %q, want %q", got, "Rule 1")
+		t.Fatalf("findingLabel = %q, want %q", got, "Rule 1")
 	}
 }
 
