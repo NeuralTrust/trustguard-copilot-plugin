@@ -368,12 +368,18 @@ func shellCommand(in hookInput) string {
 	return strings.TrimSpace(command)
 }
 
+func isShellTool(name string) bool {
+	switch name {
+	case "Bash", "bash", "powershell", "Shell", "shell":
+		return true
+	}
+	return false
+}
+
 // shellCommandKey is the argument that holds the command of a shell tool, or
 // "" when the tool is not a shell or carries no command.
 func shellCommandKey(in hookInput) string {
-	switch in.ToolName {
-	case "Bash", "bash", "powershell", "Shell", "shell":
-	default:
+	if !isShellTool(in.ToolName) {
 		return ""
 	}
 	input, ok := decodeToolArguments(in.ToolInput).(map[string]any)
@@ -653,33 +659,24 @@ func postToolUntrusted(v verdict) bool {
 	return v.permission == permissionDeny
 }
 
-// maskedArguments rebuilds the tool arguments from a masked payload. Copilot CLI
-// sends toolArgs as a JSON string: the masked text must parse back to an object.
+// maskedArguments returns the masked tool arguments. Shell tools are never
+// rewritten: mask tokens are shell globs, so they are denied. An empty mask is
+// denied too, since an omitted modifiedArgs would run the original.
 func (in hookInput) maskedArguments(masked map[string]any) (map[string]any, bool) {
+	if isShellTool(in.ToolName) {
+		return nil, false
+	}
 	params, _ := masked["params"].(map[string]any)
 	args, _ := params["arguments"].(map[string]any)
+	// A string toolArgs the request builder could not parse as an object has no object shape to rewrite.
 	var asString string
 	if json.Unmarshal(in.ToolInput, &asString) == nil {
-		text, ok := masked["input"].(string)
-		if !ok {
-			text, ok = args["input"].(string)
-		}
 		var obj map[string]any
-		if !ok || json.Unmarshal([]byte(text), &obj) != nil {
+		if json.Unmarshal([]byte(asString), &obj) != nil {
 			return nil, false
 		}
-		return obj, true
 	}
-	if key := shellCommandKey(in); key != "" {
-		cmd, ok := masked["input"].(string)
-		if !ok {
-			return nil, false
-		}
-		orig, _ := decodeToolArguments(in.ToolInput).(map[string]any)
-		orig[key] = cmd
-		return orig, true
-	}
-	return args, args != nil
+	return args, len(args) > 0
 }
 
 // maskedTexts returns the text blocks of a masked tool result.

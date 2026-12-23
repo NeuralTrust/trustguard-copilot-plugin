@@ -9,7 +9,7 @@ completions do not expose hooks and are outside this plugin's scope.
 | Copilot hook | TrustGuard evaluation | Control |
 | --- | --- | --- |
 | `userPromptTransformed` | LLM input (the user-authored prompt) | On block, replaces the model-facing text with a policy notice |
-| `preToolUse` | Shell input or MCP `tools/call` | `allow`, `ask`, or `deny`; a mask rewrites the arguments (`modifiedArgs`) |
+| `preToolUse` | Shell input or MCP `tools/call` | `allow`, `ask`, or `deny`; a mask rewrites MCP and file tool arguments (`modifiedArgs`) and denies shell commands |
 | `postToolUse` | MCP-style tool result | Marks blocked output as untrusted context; a mask rewrites the result (`modifiedResult`) |
 
 The plugin does not register `userPromptSubmitted`. Copilot drops command-hook
@@ -45,12 +45,12 @@ it, so the original text is never forwarded.
 
 ### Mask (`transform`) verdicts
 
-`transform_action` is still accepted in config files but no longer decides what happens to a mask. A mask is applied where Copilot supports it and denied otherwise.
+`transform_action` is accepted in config files and ignored for masks. A mask is applied where Copilot supports it and denied otherwise.
 
 | Surface | Mask |
 | --- | --- |
 | Prompt | denied: the model-facing prompt is replaced by the policy notice |
-| Tool call | Copilot CLI `preToolUse`: masked arguments applied through `modifiedArgs`. VS Code-compatible `PreToolUse`: denied, the docs show no argument rewrite. Denied too if `transformed_payload` is missing or does not parse back to the tool arguments |
+| Tool call | Copilot CLI `preToolUse`: MCP and file tools: masked arguments applied through `modifiedArgs`; shell commands: denied. VS Code-compatible `PreToolUse`: denied, the docs show no argument rewrite. Denied too if `transformed_payload` is missing, empty or has no arguments object |
 | Tool result | Copilot CLI `postToolUse`: masked text applied through `modifiedResult`. VS Code-compatible `PostToolUse`: marked untrusted, the tool already ran |
 
 Hook metadata is preserved in `attributes.copilot`. Prompt and tool bodies are

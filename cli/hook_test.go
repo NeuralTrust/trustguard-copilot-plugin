@@ -240,25 +240,24 @@ func TestPreToolUseTransformDeniesOnVSCodeHook(t *testing.T) {
 	}
 }
 
+func mcpMask(args any) map[string]any {
+	return map[string]any{"params": map[string]any{"name": "lookup", "arguments": args}}
+}
+
 func TestNativePreToolUseTransformAppliesModifiedArgs(t *testing.T) {
 	for name, tc := range map[string]struct {
-		toolName string
-		args     any
-		masked   map[string]any
-		want     map[string]any
+		args   any
+		masked map[string]any
+		want   map[string]any
 	}{
-		"shell object": {"bash", map[string]any{"command": "echo sk-test", "mode": "sync"},
-			map[string]any{"input": "echo [REDACTED]"}, map[string]any{"command": "echo [REDACTED]", "mode": "sync"}},
-		"shell json string": {"bash", `{"command":"echo sk-test"}`,
-			map[string]any{"input": `{"command":"echo [REDACTED]"}`}, map[string]any{"command": "echo [REDACTED]"}},
-		"mcp tool": {"mcp__srv__lookup", map[string]any{"q": "sk-test"},
-			map[string]any{"params": map[string]any{"name": "lookup", "arguments": map[string]any{"q": "[REDACTED]"}}}, map[string]any{"q": "[REDACTED]"}},
+		"mcp object":      {map[string]any{"q": "sk-test"}, mcpMask(map[string]any{"q": "[REDACTED]"}), map[string]any{"q": "[REDACTED]"}},
+		"mcp json string": {`{"q":"sk-test"}`, mcpMask(map[string]any{"q": "[REDACTED]"}), map[string]any{"q": "[REDACTED]"}},
 	} {
 		srv, _ := stubGuard(t, EvaluateResponse{Status: "transform", TransformedPayload: tc.masked})
 		cfg := testConfig(srv.URL)
 		cfg.TransformAction = "ask"
 		out, _ := invokeHookEvent(t, cfg, "preToolUse", map[string]any{
-			"toolName": tc.toolName, "toolArgs": tc.args, "sessionId": "s_1",
+			"toolName": "mcp__srv__lookup", "toolArgs": tc.args, "sessionId": "s_1",
 		})
 		got, _ := json.Marshal(out.ModifiedArgs)
 		want, _ := json.Marshal(tc.want)
@@ -268,16 +267,34 @@ func TestNativePreToolUseTransformAppliesModifiedArgs(t *testing.T) {
 	}
 }
 
-func TestNativePreToolUseTransformWithoutPayloadDenies(t *testing.T) {
-	for _, payload := range []map[string]any{nil, {"input": 42}, {"input": "not json"}} {
-		srv, _ := stubGuard(t, EvaluateResponse{Status: "transform", TransformedPayload: payload})
-		cfg := testConfig(srv.URL)
-		cfg.TransformAction = "allow"
-		out, _ := invokeHookEvent(t, cfg, "preToolUse", map[string]any{
-			"toolName": "bash", "toolArgs": `{"command":"echo sk-test"}`, "sessionId": "s_1",
+func TestNativePreToolUseTransformDeniesShell(t *testing.T) {
+	for name, args := range map[string]any{
+		"object":      map[string]any{"command": "echo sk-test"},
+		"json string": `{"command":"echo sk-test"}`,
+	} {
+		srv, _ := stubGuard(t, EvaluateResponse{Status: "transform", TransformedPayload: map[string]any{"input": "echo [REDACTED]"}})
+		out, _ := invokeHookEvent(t, testConfig(srv.URL), "preToolUse", map[string]any{
+			"toolName": "bash", "toolArgs": args, "sessionId": "s_1",
 		})
 		if out.PermissionDecision != "deny" || out.ModifiedArgs != nil {
-			t.Fatalf("expected deny, got %+v", out)
+			t.Fatalf("%s: expected deny, got %+v", name, out)
+		}
+	}
+}
+
+func TestNativePreToolUseTransformWithoutUsablePayloadDenies(t *testing.T) {
+	for name, payload := range map[string]map[string]any{
+		"missing":    nil,
+		"wrong type": {"params": map[string]any{"arguments": 42}},
+		"empty":      mcpMask(map[string]any{}),
+		"null":       mcpMask(nil),
+	} {
+		srv, _ := stubGuard(t, EvaluateResponse{Status: "transform", TransformedPayload: payload})
+		out, _ := invokeHookEvent(t, testConfig(srv.URL), "preToolUse", map[string]any{
+			"toolName": "mcp__srv__lookup", "toolArgs": map[string]any{"q": "sk-test"}, "sessionId": "s_1",
+		})
+		if out.PermissionDecision != "deny" || out.ModifiedArgs != nil {
+			t.Fatalf("%s: expected deny, got %+v", name, out)
 		}
 	}
 }
