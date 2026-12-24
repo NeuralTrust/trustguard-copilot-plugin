@@ -12,11 +12,11 @@ param(
     [switch]$InstallOnly
 )
 
-$Version = '0.1.4'
+$Version = '0.1.5'
 
 $Sha256 = @{
-    'amd64' = 'fb4c5c1c9352a85025115123efa8b77266b2cbadf9a7a03d8ca47547fd6425f9'
-    'arm64' = '2523fb30b1aa4398a44a48d17fd4f362c41cb794c03ce73f9da9881f88e07f9b'
+    'amd64' = 'c9f1d738e3af9194679642651466b2df632e5498415b5aac599bfb763c24d6a1'
+    'arm64' = '8c04f53b7820a35cb6b8fd317849bfd03cfd61fac8df7583c828a60ffbe73c8f'
 }
 
 function Invoke-Hook([string]$Exe) {
