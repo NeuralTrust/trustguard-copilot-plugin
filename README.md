@@ -52,16 +52,14 @@ it, so the original text is never forwarded.
 | TrustGuard answers | Text |
 | --- | --- |
 | `block` on a tool call | `TrustGuard blocked this action: <reason>`, for the person and the model |
-| `block` on a tool result | The same text and an instruction to treat the result as untrusted, for the model. The native event also replaces the result with `[Tool result redacted by TrustGuard]` |
+| `block` on a tool result | `TrustGuard blocked this tool result: <reason>`, that the call was already made, and an instruction to treat the result as untrusted, for the model. The native event also replaces the result with `[Tool result redacted by TrustGuard]` |
 | `block` on a prompt | The policy notice above, for the model only. The VS Code-compatible `UserPromptSubmit`, which this plugin does not register, answers with the text of a tool call |
 | `ask` on a tool call | `TrustGuard needs your approval: <reason>`, in the approval dialog. Without a person to ask (`copilot -p`), Copilot denies the call and the model gets the text |
 
-The reason is `evidence.reason` of the first finding that decided and has one,
-on one printable line of at most 1 KiB. It can name the Control or the asset
-that blocked. Without a reason the texts are `TrustGuard blocked this action`,
+The reason is `evidence.public_reason` of the first finding that decided and has one,
+on one printable line of at most 1 KiB. Without a reason the texts are `TrustGuard blocked this action`,
 `A TrustGuard policy needs your approval to continue.` and the notice without
-one. Self-hosted TrustGuard older than v0.51.1 does not mark the controls that
-did not run, so their internal code can show as the reason. Masks and
+one. A TrustGuard that does not send that field yet gets the texts without a reason. Masks and
 report-only findings still name the control or the detector.
 
 ### Mask (`transform`) verdicts
