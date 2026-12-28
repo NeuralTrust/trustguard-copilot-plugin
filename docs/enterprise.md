@@ -24,8 +24,9 @@ Set `TRUSTGUARD_COPILOT_BIN` to override the lookup for a non-standard image.
 Because Copilot treats a non-zero `preToolUse` exit as a deny, the wrapper
 distinguishes two failures on purpose: if the collector is **not installed** the
 event is allowed, so a machine mid-provisioning is not bricked; if the collector
-**is installed and fails**, the event is enforced (`deny` for `preToolUse`,
-untrusted context for `postToolUse`). The Windows commands apply the same rule
+**is installed and fails**, the event is enforced (the policy
+notice for `userPromptTransformed`, `deny` for `preToolUse`, untrusted context
+for `postToolUse` and `postToolUseFailure`). The Windows commands apply the same rule
 with a `Test-Path` guard.
 
 `make policy-hook-test` covers both branches.
@@ -61,31 +62,27 @@ plugin, so they stay audit-only unless a repository hook implements that event.
 
 ## Prompt redaction
 
-The marketplace plugin registers `userPromptTransformed` and does not register
-`userPromptSubmitted`. A prompt then produces one TrustGuard event, and a block
-replaces the model-facing text before the model sees it. Limits, including
+The marketplace plugin and the MDM policy hooks register `userPromptTransformed`
+and do not register `userPromptSubmitted`, whose output Copilot discards. A
+block replaces the model-facing text before the model sees it. Limits, including
 versions before Copilot CLI 1.0.115 and VS Code 1.147, are in the root README.
 
-MDM policy hooks are unchanged. `mdm/copilot/policy-hooks.json` still audits
-`userPromptSubmitted` only. Whether Copilot honors `userPromptTransformed` from
-`/etc/github-copilot/policy.d/` (or the Windows policy directory) is unverified:
-loading that directory needs administrator rights, and this change does not
-claim that it works. The policy file therefore does not redact prompts. A
-machine that loads both the policy hook and the plugin records two prompt
-events (the policy audit, then the plugin redact). Deploy one of those prompt
-paths when a single event matters.
+Copilot CLI 1.0.129 on Linux honors `userPromptTransformed` from
+`/etc/github-copilot/policy.d/`, also when the user sets `disableAllHooks`. The
+macOS and Windows policy directories have not been tested with this event.
 
-If the collector process fails, the policy wrapper still answers `{}` for
-`userPromptSubmitted`, because Copilot discards that event's output. Do not
-point the policy file at `userPromptTransformed` until that failure path is
-tested; a crash there would also answer `{}` and would let the original prompt
-through.
+A machine that loads both the policy hooks and the plugin evaluates every event
+twice. Deploy one of them.
+
+Update the collector and the policy file together: the collector must be a
+release that supports the events in the policy file.
 
 ## Coverage limits
 
 - Agent prompts: the plugin redacts a blocked prompt via `userPromptTransformed`
-  before the model call. Policy hooks remain audit-only on `userPromptSubmitted`.
-- Agent tool calls: covered by `preToolUse` and `postToolUse`.
+  before the model call. So do the policy hooks.
+- Agent tool calls: covered by `preToolUse`, `postToolUse` and
+  `postToolUseFailure`.
 - Inline completions / ghost text: not exposed to hooks.
 - Tool output can only be marked as untrusted after execution; `postToolUse`
   cannot undo the call.

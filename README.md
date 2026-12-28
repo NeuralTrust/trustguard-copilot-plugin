@@ -11,14 +11,14 @@ completions do not expose hooks and are outside this plugin's scope.
 | `userPromptTransformed` | LLM input (the user-authored prompt) | On block, replaces the model-facing text with a policy notice |
 | `preToolUse` | Shell input or MCP `tools/call` | `allow`, `ask`, or `deny`; a mask rewrites MCP and file tool arguments (`modifiedArgs`) and denies shell commands |
 | `postToolUse` | MCP-style tool result | Marks blocked output as untrusted context; a mask rewrites the result (`modifiedResult`) |
+| `postToolUseFailure` | MCP-style tool result with `isError` | On block or mask, adds untrusted context |
 
 The plugin does not register `userPromptSubmitted`. Copilot drops command-hook
 output for that event, including `decision: "block"`, so it cannot change what
 the model sees. Registering it next to `userPromptTransformed` would store two
 prompt events for every message. `userPromptTransformed` is the event the
-plugin sends: its `modifiedTransformedPrompt` output is what Copilot substitutes
-before the model call. The collector still evaluates `userPromptSubmitted` when
-an MDM policy hook invokes it; that path stays audit-only. See
+plugin and the MDM policy hooks send: its `modifiedTransformedPrompt` output is
+what Copilot substitutes before the model call. See
 [Enterprise deployment](./docs/enterprise.md).
 
 `userPromptTransformed` evaluates the user-authored `prompt` field. Copilot's
@@ -57,6 +57,22 @@ Hook metadata is preserved in `attributes.copilot`. Prompt and tool bodies are
 not copied there; they travel only in the evaluate payload. The source is
 stamped as `attributes.source.application=copilot-plugin`. `consumer_id` is
 sent only when configured explicitly.
+
+### MCP tool names
+
+Copilot CLI names an MCP tool `<server>-<tool>`. The hook sends TrustGuard the
+server's own tool name and `attributes.copilot.tool_name` as
+`mcp__<server>__<tool>`; `toolName` stays as Copilot sent it. Both halves can
+contain `-`, so the server is looked up, in this order, in:
+
+1. `mcp-config.json` in `$COPILOT_HOME` or `~/.copilot`, installed plugins, and
+   Copilot's built-in servers.
+2. `.mcp.json` and `.github/mcp.json`, from the working directory up to the
+   repository root.
+
+If none of them has the server, the text before the first `-` is the server and
+the rest is the tool. The hook keeps only the server names from these files,
+not their commands, URLs or credentials.
 
 ### Prompt blocking limits
 
@@ -180,12 +196,13 @@ fails, so an incomplete personal install cannot brick Copilot, whose
 no binary can run (first run while the download is in progress, unsupported
 OS or architecture, missing checksum, unwritable install directory) follows
 `fail_mode`, resolved as the binary does: with `fail_mode: closed` it emits the
-same deny output as the binary for `userPromptTransformed`, `preToolUse` and
-`postToolUse`; otherwise it prints `{}` and Copilot allows the event. With
+same deny output as the binary for `userPromptTransformed`, `preToolUse`,
+`postToolUse` and `postToolUseFailure`; otherwise it prints `{}` and Copilot allows the event. With
 `fail_mode: closed` and no binary that can run, every event stays denied.
 
-Enterprise policy hooks deny `preToolUse` and mark `postToolUse` output
-as untrusted if the collector process itself fails. TrustGuard's configured
+Enterprise policy hooks replace the prompt, deny `preToolUse` and mark
+`postToolUse` and `postToolUseFailure` output as untrusted if the collector
+process itself fails. TrustGuard's configured
 `fail_mode` controls normal data-plane errors returned by the collector. For
 `userPromptTransformed`, `closed` replaces the model-facing prompt with the
 policy notice; `open` leaves it unchanged.

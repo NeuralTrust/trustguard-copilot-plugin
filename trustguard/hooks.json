@@ -25,6 +25,14 @@
         "powershell": "& \"${PLUGIN_ROOT}/hooks/trustguard-hook.ps1\" -Event postToolUse",
         "timeoutSec": 30
       }
+    ],
+    "postToolUseFailure": [
+      {
+        "type": "command",
+        "bash": "sh \"${PLUGIN_ROOT}/hooks/trustguard-hook.sh\" postToolUseFailure",
+        "powershell": "& \"${PLUGIN_ROOT}/hooks/trustguard-hook.ps1\" -Event postToolUseFailure",
+        "timeoutSec": 30
+      }
     ]
   }
 }
