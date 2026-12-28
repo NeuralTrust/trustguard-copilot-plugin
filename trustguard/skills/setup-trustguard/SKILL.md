@@ -11,7 +11,8 @@ description: Verify and configure TrustGuard lifecycle hooks for GitHub Copilot 
    TrustSensor endpoint agent serves Copilot, the hook evaluates through it
    and needs no key: ask IT before adding one.
 3. Confirm the plugin is enabled and `hooks.json` registers
-   `userPromptTransformed`, `preToolUse`, and `postToolUse`.
+   `userPromptTransformed`, `preToolUse`, `postToolUse`, and
+   `postToolUseFailure`.
    It must not also register `userPromptSubmitted`, or every prompt is stored
    twice. Prompt redaction needs Copilot CLI >= 1.0.115 or VS Code >= 1.147;
    earlier versions are untested. In VS Code, set

@@ -45,7 +45,12 @@ type hookInput struct {
 	NativeToolArgs   json.RawMessage `json:"toolArgs"`
 	NativeToolResult json.RawMessage `json:"toolResult"`
 
+	// Error is the text the model receives when a tool call fails.
+	Error json.RawMessage `json:"error"`
+
 	native bool
+	// mcpTool is the MCP server's own name for the tool of a native event.
+	mcpTool string
 }
 
 // hookOutput supports Copilot-native flat decisions and VS Code-compatible
@@ -126,7 +131,12 @@ func runHookForEvent(stdin io.Reader, stdout io.Writer, cfg Config, event string
 	}
 	in.normalize(event)
 
-	out := decideEvent(cfg, in, hookAttributes(raw))
+	attrs := hookAttributes(raw)
+	if in.mcpTool != "" {
+		// TrustGuard places an MCP call by the mcp__<server>__<tool> form in tool_name.
+		attrs["tool_name"] = in.ToolName
+	}
+	out := decideEvent(cfg, in, attrs)
 	if err := json.NewEncoder(stdout).Encode(out); err != nil {
 		return fmt.Errorf("write hook output: %w", err)
 	}
@@ -145,6 +155,8 @@ func (in *hookInput) normalize(event string) {
 			in.HookEventName = "PreToolUse"
 		case "postToolUse":
 			in.HookEventName = "PostToolUse"
+		case "postToolUseFailure":
+			in.HookEventName = "PostToolUseFailure"
 		default:
 			in.HookEventName = event
 		}
@@ -164,6 +176,11 @@ func (in *hookInput) normalize(event string) {
 	}
 	if len(in.ToolResult) == 0 {
 		in.ToolResult = in.NativeToolResult
+	}
+	if in.native {
+		if server, tool, ok := in.resolveMCPTool(); ok {
+			in.ToolName, in.mcpTool = "mcp__"+server+"__"+tool, tool
+		}
 	}
 }
 
@@ -246,7 +263,7 @@ func buildEvaluateRequest(cfg Config, in hookInput, hookAttrs map[string]any) (E
 			"id":      1,
 			"method":  "tools/call",
 			"params": map[string]any{
-				"name":      mcpCallName(in.ToolName),
+				"name":      in.callName(),
 				"arguments": decodeToolArguments(in.ToolInput),
 			},
 		}
@@ -271,7 +288,25 @@ func buildEvaluateRequest(cfg Config, in hookInput, hookAttrs map[string]any) (E
 			"id":      1,
 			"result":  result,
 		}
-		stampToolName(base.Attributes, mcpCallName(in.ToolName))
+		stampToolName(base.Attributes, in.callName())
+		return base, true
+
+	case "PostToolUseFailure":
+		text := toolResponseText(in.Error)
+		if strings.TrimSpace(text) == "" {
+			return base, false
+		}
+		base.Direction = "output"
+		base.Protocol = "mcp"
+		base.Payload = map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"result": map[string]any{
+				"content": []any{map[string]any{"type": "text", "text": clip(text, cfg.MaxContentBytes)}},
+				"isError": true,
+			},
+		}
+		stampToolName(base.Attributes, in.callName())
 		return base, true
 	}
 	return base, false
@@ -700,7 +735,7 @@ func toHookOutput(in hookInput, v verdict) hookOutput {
 		}
 		out := hookOutput{}
 		if postToolUntrusted(v) && v.userMessage != "" {
-			message := resultMessage(v.userMessage) + "\n\n" + untrustedResultNotice
+			message := untrustedNotice(v)
 			if in.native {
 				out.AdditionalContext = message
 				out.ModifiedResult = map[string]any{
@@ -718,9 +753,20 @@ func toHookOutput(in hookInput, v verdict) hookOutput {
 		}
 		return out
 
+	case "PostToolUseFailure":
+		// Copilot reads only additionalContext from this event.
+		if postToolUntrusted(v) {
+			return hookOutput{AdditionalContext: untrustedNotice(v)}
+		}
+		return hookOutput{}
+
 	default:
 		return hookOutput{}
 	}
+}
+
+func untrustedNotice(v verdict) string {
+	return resultMessage(firstNonEmpty(v.userMessage, blockedMessage)) + "\n\n" + untrustedResultNotice
 }
 
 func firstNonEmpty(values ...string) string {
@@ -781,8 +827,12 @@ func maskedTexts(masked map[string]any) ([]string, bool) {
 	return texts, len(texts) > 0
 }
 
-// mcpCallName is the JSON-RPC tools/call name. GitHub Copilot exposes MCP tools
-// to hooks as mcp__<server>__<tool>; the MCP server (including TrustGate
+func (in hookInput) callName() string {
+	return firstNonEmpty(in.mcpTool, mcpCallName(in.ToolName))
+}
+
+// mcpCallName is the JSON-RPC tools/call name of a tool named
+// mcp__<server>__<tool>; the MCP server (including TrustGate
 // gateway) only receives <tool>.
 func mcpCallName(hookToolName string) string {
 	const prefix = "mcp__"
@@ -811,7 +861,7 @@ func stampToolName(attrs map[string]any, toolName string) {
 // on: the prompt, the tool's arguments, the tool's output, under both the VS Code-compatible and the native Copilot CLI names. The payload already carries them, the output clipped to
 // MaxContentBytes. A second copy under attributes.copilot would be stored as
 // sent, unclipped, and no detector reads attributes, so DLP would never mask it.
-var hookContentFields = []string{"prompt", "transformedPrompt", "transformed_prompt", "tool_input", "tool_response", "tool_result", "toolArgs", "toolResult"}
+var hookContentFields = []string{"prompt", "transformedPrompt", "transformed_prompt", "tool_input", "tool_response", "tool_result", "toolArgs", "toolResult", "error"}
 
 // hookLocalFields are paths of GitHub Copilot's own files. They carry the person's user name and nothing reads them.
 var hookLocalFields = []string{"transcript_path", "transcriptPath", "agent_transcript_path"}

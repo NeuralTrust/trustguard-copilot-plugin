@@ -20,7 +20,7 @@ assert config.get("api_key", "").startswith("tgk_")
 assert config.get("data_url")
 assert config.get("fail_mode") in {"open", "closed"}
 assert policy.get("version") == 1
-assert set(policy.get("hooks", {})) >= {"userPromptSubmitted", "preToolUse", "postToolUse"}
+assert set(policy.get("hooks", {})) >= {"userPromptTransformed", "preToolUse", "postToolUse", "postToolUseFailure"}
 PY
 
 echo "trustguard-copilot audit ok: $("$binary" version)"

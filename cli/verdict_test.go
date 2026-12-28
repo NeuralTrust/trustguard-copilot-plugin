@@ -137,6 +137,16 @@ func TestPostToolUseShowsTheReason(t *testing.T) {
 	}
 }
 
+func TestFailedToolShowsTheReason(t *testing.T) {
+	srv, _ := stubGuard(t, EvaluateResponse{Status: "block", Findings: []Finding{reasonFinding("block", controlReason)}})
+	out, _ := invokeHookEvent(t, testConfig(srv.URL), "postToolUseFailure", map[string]any{
+		"toolName": "bash", "sessionId": "s_1", "error": "output",
+	})
+	if want := blockedResultMessage + ": " + controlReason + "\n\n" + untrustedResultNotice; out.AdditionalContext != want {
+		t.Fatalf("context = %q, want %q", out.AdditionalContext, want)
+	}
+}
+
 func TestPromptShowsTheReason(t *testing.T) {
 	srv, _ := stubGuard(t, EvaluateResponse{Status: "block", Findings: []Finding{reasonFinding("block", controlReason)}})
 
