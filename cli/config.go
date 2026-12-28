@@ -231,6 +231,7 @@ func (c *Config) eventEnabled(name string) bool {
 			"UserPromptTransformed": "userPromptTransformed",
 			"PreToolUse":            "preToolUse",
 			"PostToolUse":           "postToolUse",
+			"PostToolUseFailure":    "postToolUseFailure",
 		}
 		enabled, found = c.Events[aliases[name]]
 	}
