@@ -89,6 +89,27 @@ func TestFileReadIsEvaluatedAfterItsToolCall(t *testing.T) {
 	}
 }
 
+func TestEveryVerdictIsAnAnswerWhenFailModeIsClosed(t *testing.T) {
+	in := map[string]any{"cwd": t.TempDir(), "sessionId": "s", "toolName": "bash", "toolArgs": map[string]any{"command": "ls"}}
+	for _, tc := range []struct{ status, want string }{
+		{"allow", ""},
+		{"report", ""},
+		{"skip", ""},
+		{"ask", permissionAsk},
+		{"transform", permissionDeny},
+		{"block", permissionDeny},
+		{"", permissionDeny},
+		{"ok", permissionDeny},
+	} {
+		t.Run("status "+tc.status, func(t *testing.T) {
+			_, out := evaluateEvents(t, Config{FailMode: "closed"}, "preToolUse", in, `{"status":"`+tc.status+`"}`)
+			if out.PermissionDecision != tc.want {
+				t.Fatalf("decision %q, want %q", out.PermissionDecision, tc.want)
+			}
+		})
+	}
+}
+
 func attachedNames(t *testing.T, req *EvaluateRequest) string {
 	t.Helper()
 	list, _ := req.Payload["attachments"].([]any)

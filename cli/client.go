@@ -128,7 +128,7 @@ func (c *guardClient) Evaluate(ctx context.Context, req EvaluateRequest) (*Evalu
 // service's: reading it as an allow would skip the fail mode.
 func (r *EvaluateResponse) valid() (*EvaluateResponse, error) {
 	switch r.Status {
-	case "allow", "block", "transform", "ask", "report":
+	case "allow", "report", "skip", "transform", "ask", "block":
 		return r, nil
 	}
 	return nil, fmt.Errorf("trustguard answered no verdict (status %q)", clip(r.Status, 32))
