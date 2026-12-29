@@ -75,6 +75,22 @@ If none of them has the server, the text before the first `-` is the server and
 the rest is the tool. The hook keeps only the server names from these files,
 not their commands, URLs or credentials.
 
+### Images and documents
+
+The hook sends TrustGuard the files the text of an event does not show, as
+`payload.attachments`, so a Document Analyzer Control can read them:
+
+| The file | When it is evaluated | On a block |
+| --- | --- | --- |
+| Image or document (PDF, Word, Excel, PowerPoint) read with `view` | `preToolUse`, before the read | The read is denied |
+| Image mentioned in a prompt with `@path` | `userPromptTransformed` | The prompt text is replaced |
+
+A text file needs no attachment: `postToolUse` evaluates its content. A mask
+on a file is applied as a deny. These evaluations may take up to 20 seconds.
+A file that cannot be sent follows `fail_mode`, and the event states the reason
+in `attributes.copilot.attachment_error`. A file read with `view` is a second
+evaluation, as model input (`protocol: llm`), after the one of the tool call.
+
 ### Prompt blocking limits
 
 The hook contract was verified on Copilot CLI 1.0.115 and VS Code 1.147
@@ -189,6 +205,10 @@ files, or policy hooks, so this plugin's prompt redaction does not apply
 there. Reaching TrustGuard from cloud also requires an administrator firewall
 allow rule.
 
+A managed configuration (one with an `api_key` or a `broker`) at the standard
+path takes precedence over the user file and the environment. Set
+`timeout_ms` and `max_content_bytes` there too: user values are ignored.
+
 ## Failure behavior
 
 The marketplace bootstrap exits successfully when installation or execution
@@ -204,7 +224,8 @@ same deny output as the binary for `userPromptTransformed`, `preToolUse`,
 Enterprise policy hooks replace the prompt, deny `preToolUse` and mark
 `postToolUse` and `postToolUseFailure` output as untrusted if the collector
 process itself fails. TrustGuard's configured
-`fail_mode` controls normal data-plane errors returned by the collector. For
+`fail_mode` controls normal data-plane errors returned by the collector, and
+answers that carry no verdict. For
 `userPromptTransformed`, `closed` replaces the model-facing prompt with the
 policy notice; `open` leaves it unchanged.
 

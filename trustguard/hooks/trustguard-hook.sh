@@ -41,7 +41,10 @@ fail_mode_closed() {
         MINGW* | MSYS* | CYGWIN*) SYS_DEFAULT="${ProgramData:-C:\\ProgramData}\\TrustGuard\\copilot.json" ;;
         *) SYS_DEFAULT="/etc/trustguard/copilot.json" ;;
     esac
-    SYS_CFG="${TRUSTGUARD_COPILOT_SYSTEM_CONFIG:-$SYS_DEFAULT}"
+    SYS_CFG="$SYS_DEFAULT"
+    if [ -z "$(json_field "$SYS_CFG" api_key)" ] && [ -z "$(json_field "$SYS_CFG" broker)" ]; then
+        SYS_CFG="${TRUSTGUARD_COPILOT_SYSTEM_CONFIG:-$SYS_DEFAULT}"
+    fi
     USER_CFG="${TRUSTGUARD_COPILOT_CONFIG:-$HOME/.trustguard/copilot.json}"
 
     MODE=$(json_field "$SYS_CFG" fail_mode)
@@ -79,7 +82,11 @@ fail_open() {
 }
 
 run_hook() {
-    "$1" hook "$EVENT" || fail_open "hook process failed"
+    OUT=$("$1" hook "$EVENT") || fail_open "hook process failed"
+    case "$OUT" in
+        "{"*"}") printf '%s\n' "$OUT" ;;
+        *) fail_open "hook process gave no valid answer" ;;
+    esac
     exit 0
 }
 
@@ -91,11 +98,16 @@ case "$(uname -s)" in
     *) OS="" ;;
 esac
 
-# MDM (Kandji) first — org binary must win over any developer PATH copy.
-MDM_BIN="/Library/Application Support/TrustGuard/bin/trustguard-copilot$EXT"
-if [ -x "$MDM_BIN" ]; then
-    run_hook "$MDM_BIN"
-fi
+# MDM first — org binary must win over any developer PATH copy.
+for MDM_BIN in \
+    "/Library/Application Support/TrustGuard/bin/trustguard-copilot" \
+    "/opt/trustguard/bin/trustguard-copilot" \
+    "${ProgramData:-C:\\ProgramData}\\TrustGuard\\bin\\trustguard-copilot.exe"
+do
+    if [ -x "$MDM_BIN" ]; then
+        run_hook "$MDM_BIN"
+    fi
+done
 
 if command -v trustguard-copilot >/dev/null 2>&1; then
     run_hook "$(command -v trustguard-copilot)"

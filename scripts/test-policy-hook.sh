@@ -63,6 +63,14 @@ passthrough="$(env -i PATH="$tmp/empty" TRUSTGUARD_COPILOT_BIN="$tmp/ok" \
   /bin/sh "$wrapper" preToolUse </dev/null 2>/dev/null)"
 expect "collector stdout passes through" '{"event":"preToolUse"}' "$passthrough"
 
+for answer in "" "not json" '{"permissionDecision":'; do
+  printf '#!/bin/sh\nprintf %%s %q\n' "$answer" > "$tmp/invalid"
+  chmod 0755 "$tmp/invalid"
+  expect "collector answer '$answer' denies preToolUse" "$denied" \
+    "$(env -i PATH="$tmp/empty" TRUSTGUARD_COPILOT_BIN="$tmp/invalid" \
+      /bin/sh "$wrapper" preToolUse </dev/null 2>/dev/null)"
+done
+
 # The Kandji installer embeds the wrapper; drift would ship an untested script.
 embedded="$tmp/embedded.sh"
 awk '/^cat > "\$WRAPPER_PATH.new" <<.WRAPPER.$/{flag=1;next} /^WRAPPER$/{flag=0} flag' \
@@ -143,6 +151,17 @@ else
     "$(boot_run preToolUse TRUSTGUARD_COPILOT_SYSTEM_CONFIG="$tmp/managed-closed.json" TRUSTGUARD_FAIL_MODE=open)"
   expect "bootstrap managed open ignores env closed" '{}' \
     "$(boot_run preToolUse TRUSTGUARD_COPILOT_SYSTEM_CONFIG="$tmp/managed-open.json" TRUSTGUARD_FAIL_MODE=closed)"
+
+  mkdir -p "$tmp/installed"
+  printf '#!/bin/sh\nexit 0\n' > "$tmp/installed/trustguard-copilot"
+  chmod 0755 "$tmp/installed/trustguard-copilot"
+  expect "bootstrap closed denies an empty answer" "$pre_deny" \
+    "$(boot_run preToolUse TRUSTGUARD_FAIL_MODE=closed TRUSTGUARD_COPILOT_BIN_DIR="$tmp/installed")"
+  expect "bootstrap open allows an empty answer" '{}' \
+    "$(boot_run preToolUse TRUSTGUARD_COPILOT_BIN_DIR="$tmp/installed")"
+  cp "$tmp/ok" "$tmp/installed/trustguard-copilot"
+  expect "bootstrap passes the answer through" '{"event":"preToolUse"}' \
+    "$(boot_run preToolUse TRUSTGUARD_COPILOT_BIN_DIR="$tmp/installed")"
 
   : > "$tmp/not-a-dir"
   expect "bootstrap closed denies when the bin dir cannot be created" "$pre_deny" \

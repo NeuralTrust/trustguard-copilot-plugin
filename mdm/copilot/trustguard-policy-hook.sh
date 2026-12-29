@@ -41,10 +41,10 @@ enforce() {
 
 BIN=""
 for candidate in \
-    "${TRUSTGUARD_COPILOT_BIN:-}" \
     "/Library/Application Support/TrustGuard/bin/trustguard-copilot" \
     "/opt/trustguard/bin/trustguard-copilot" \
-    "/usr/local/bin/trustguard-copilot"
+    "/usr/local/bin/trustguard-copilot" \
+    "${TRUSTGUARD_COPILOT_BIN:-}"
 do
     if [ -n "$candidate" ] && [ -x "$candidate" ]; then
         BIN="$candidate"
@@ -60,5 +60,10 @@ if [ -z "$BIN" ]; then
     allow
 fi
 
-"$BIN" hook "$EVENT" || enforce
+# An answer that is not a JSON object is a failure too: Copilot would read it as an allow.
+OUT=$("$BIN" hook "$EVENT") || enforce
+case "$OUT" in
+    "{"*"}") printf '%s\n' "$OUT" ;;
+    *) enforce ;;
+esac
 exit 0

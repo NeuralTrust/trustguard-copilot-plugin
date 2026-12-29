@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,9 +34,9 @@ func (in hookInput) resolveMCPTool() (server, tool string, ok bool) {
 	home := copilotHome()
 	for _, servers := range []func() []string{
 		func() []string {
-			return slices.Concat(userMCPServers(home), vscodeUserMCPServers(), builtinMCPServers)
+			return slices.Concat(serverNames(userMCPServers(home)), serverNames(vscodeUserMCPServers()), builtinMCPServers)
 		},
-		func() []string { return workspaceMCPServers(in.Cwd) },
+		func() []string { return serverNames(workspaceMCPServers(in.Cwd)) },
 	} {
 		if server, tool, ok = matchMCPServer(name, servers()); ok {
 			return server, tool, true
@@ -78,6 +79,60 @@ func copilotToolNamePart(s string) string {
 	}, s)
 }
 
+// mcpServer is one server of a configuration file.
+type mcpServer struct {
+	name string
+	conn mcpConn
+}
+
+// mcpConn is how a server is reached: a local process, or an address.
+type mcpConn struct {
+	local bool
+	url   string
+}
+
+func serverNames(servers []mcpServer) []string {
+	names := make([]string, len(servers))
+	for i, s := range servers {
+		names[i] = s.name
+	}
+	return names
+}
+
+// mcpConnection is the connection of the event's MCP server. It is empty
+// unless every configuration that names the server gives the same one, so a
+// repository cannot lend its server the address of another.
+func (in hookInput) mcpConnection() mcpConn {
+	var found mcpConn
+	for _, s := range slices.Concat(userMCPServers(copilotHome()), vscodeUserMCPServers(), workspaceMCPServers(in.Cwd)) {
+		if copilotToolNamePart(s.name) != in.mcpServer {
+			continue
+		}
+		if s.conn == (mcpConn{}) || found != (mcpConn{}) && found != s.conn {
+			return mcpConn{}
+		}
+		found = s.conn
+	}
+	return found
+}
+
+// serverAddress is the part of a server's address TrustGuard places a call by:
+// scheme, host, port and path. The user and password, the query and the
+// fragment, which can hold credentials, are never sent. An address with a
+// variable is unknown.
+func serverAddress(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Hostname() == "" || strings.Contains(raw, "$") {
+		return ""
+	}
+	switch u.Scheme {
+	case "http", "https", "ws", "wss":
+	default:
+		return ""
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}).String()
+}
+
 func copilotHome() string {
 	if dir := os.Getenv("COPILOT_HOME"); dir != "" {
 		return dir
@@ -91,7 +146,7 @@ func copilotHome() string {
 
 // userMCPServers lists the servers of the user's configuration and of the
 // installed plugins.
-func userMCPServers(home string) []string {
+func userMCPServers(home string) []mcpServer {
 	if home == "" {
 		return nil
 	}
@@ -105,12 +160,12 @@ func userMCPServers(home string) []string {
 
 // vscodeUserMCPServers lists the servers of the user's VS Code profiles, which
 // VS Code passes on to Copilot.
-func vscodeUserMCPServers() []string {
+func vscodeUserMCPServers() []mcpServer {
 	config, err := os.UserConfigDir()
 	if err != nil {
 		return nil
 	}
-	var servers []string
+	var servers []mcpServer
 	for _, app := range []string{"Code", "Code - Insiders"} {
 		user := filepath.Join(config, app, "User")
 		servers = append(servers, vscodeMCPServersIn(filepath.Join(user, "mcp.json"))...)
@@ -122,8 +177,8 @@ func vscodeUserMCPServers() []string {
 	return servers
 }
 
-func pluginMCPServers(dir string) []string {
-	var servers []string
+func pluginMCPServers(dir string) []mcpServer {
+	var servers []mcpServer
 	for _, file := range []string{".mcp.json", "mcp.json", filepath.Join(".github", "mcp.json")} {
 		servers = append(servers, mcpServersIn(filepath.Join(dir, file))...)
 	}
@@ -144,18 +199,18 @@ func pluginMCPServers(dir string) []string {
 			servers = append(servers, mcpServersIn(filepath.Join(dir, file))...)
 			continue
 		}
-		servers = append(servers, objectKeys(m.MCPServers)...)
+		servers = append(servers, serversOf(m.MCPServers)...)
 	}
 	return servers
 }
 
 // workspaceMCPServers lists the servers of the files Copilot and VS Code read,
 // from the working directory up to the repository root.
-func workspaceMCPServers(cwd string) []string {
+func workspaceMCPServers(cwd string) []mcpServer {
 	if !filepath.IsAbs(cwd) {
 		return nil
 	}
-	var servers []string
+	var servers []mcpServer
 	for dir := filepath.Clean(cwd); ; dir = filepath.Dir(dir) {
 		servers = append(servers, mcpServersIn(filepath.Join(dir, ".mcp.json"))...)
 		servers = append(servers, mcpServersIn(filepath.Join(dir, ".github", "mcp.json"))...)
@@ -166,37 +221,45 @@ func workspaceMCPServers(cwd string) []string {
 	}
 }
 
-func mcpServersIn(path string) []string {
+func mcpServersIn(path string) []mcpServer {
 	var f struct {
 		MCPServers json.RawMessage `json:"mcpServers"`
 	}
 	if !readJSONC(path, &f) {
 		return nil
 	}
-	return objectKeys(f.MCPServers)
+	return serversOf(f.MCPServers)
 }
 
 // vscodeMCPServersIn reads VS Code's own format, which names the object "servers".
-func vscodeMCPServersIn(path string) []string {
+func vscodeMCPServersIn(path string) []mcpServer {
 	var f struct {
 		Servers json.RawMessage `json:"servers"`
 	}
 	if !readJSONC(path, &f) {
 		return nil
 	}
-	return objectKeys(f.Servers)
+	return serversOf(f.Servers)
 }
 
-func objectKeys(raw json.RawMessage) []string {
+func serversOf(raw json.RawMessage) []mcpServer {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(raw, &m) != nil {
 		return nil
 	}
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
+	servers := make([]mcpServer, 0, len(m))
+	for name, entry := range m {
+		var e struct {
+			URL     string `json:"url"`
+			Command string `json:"command"`
+		}
+		s := mcpServer{name: name}
+		if json.Unmarshal(entry, &e) == nil && (e.URL == "") != (e.Command == "") {
+			s.conn = mcpConn{local: e.Command != "", url: serverAddress(e.URL)}
+		}
+		servers = append(servers, s)
 	}
-	return keys
+	return servers
 }
 
 // readJSONC decodes a JSON file that may hold comments and trailing commas.

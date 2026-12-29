@@ -22,10 +22,12 @@ $Sha256 = @{
 function Invoke-Hook([string]$Exe) {
     # Inherit stdin directly: Copilot may keep the pipe open after one JSON
     # value, so ReadToEnd would hang until the hook timeout.
-    & $Exe hook $Event
+    $out = (& $Exe hook $Event) -join ''
     if ($LASTEXITCODE -ne 0) {
         Exit-FailOpen "hook process failed with exit code $LASTEXITCODE"
     }
+    if ($out -notmatch '^\{.*\}$') { Exit-FailOpen 'hook process gave no valid answer' }
+    Write-Output $out
     exit 0
 }
 
@@ -44,7 +46,10 @@ function Get-ConfigValue([string]$Path, [string]$Key) {
 # then TRUSTGUARD_FAIL_MODE override it.
 function Test-FailModeClosed {
     $programData = if ($env:ProgramData) { $env:ProgramData } else { 'C:\ProgramData' }
-    $sysCfg = if ($env:TRUSTGUARD_COPILOT_SYSTEM_CONFIG) { $env:TRUSTGUARD_COPILOT_SYSTEM_CONFIG } else { Join-Path $programData 'TrustGuard\copilot.json' }
+    $sysCfg = Join-Path $programData 'TrustGuard\copilot.json'
+    if ($env:TRUSTGUARD_COPILOT_SYSTEM_CONFIG -and -not (Get-ConfigValue $sysCfg 'api_key') -and -not (Get-ConfigValue $sysCfg 'broker')) {
+        $sysCfg = $env:TRUSTGUARD_COPILOT_SYSTEM_CONFIG
+    }
     $userCfg = if ($env:TRUSTGUARD_COPILOT_CONFIG) { $env:TRUSTGUARD_COPILOT_CONFIG } else { Join-Path $env:USERPROFILE '.trustguard\copilot.json' }
 
     $mode = Get-ConfigValue $sysCfg 'fail_mode'
