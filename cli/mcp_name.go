@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -31,7 +32,9 @@ func (in hookInput) resolveMCPTool() (server, tool string, ok bool) {
 	}
 	home := copilotHome()
 	for _, servers := range []func() []string{
-		func() []string { return append(userMCPServers(home), builtinMCPServers...) },
+		func() []string {
+			return slices.Concat(userMCPServers(home), vscodeUserMCPServers(), builtinMCPServers)
+		},
 		func() []string { return workspaceMCPServers(in.Cwd) },
 	} {
 		if server, tool, ok = matchMCPServer(name, servers()); ok {
@@ -100,6 +103,25 @@ func userMCPServers(home string) []string {
 	return servers
 }
 
+// vscodeUserMCPServers lists the servers of the user's VS Code profiles, which
+// VS Code passes on to Copilot.
+func vscodeUserMCPServers() []string {
+	config, err := os.UserConfigDir()
+	if err != nil {
+		return nil
+	}
+	var servers []string
+	for _, app := range []string{"Code", "Code - Insiders"} {
+		user := filepath.Join(config, app, "User")
+		servers = append(servers, vscodeMCPServersIn(filepath.Join(user, "mcp.json"))...)
+		profiles, _ := filepath.Glob(filepath.Join(user, "profiles", "*", "mcp.json"))
+		for _, file := range profiles {
+			servers = append(servers, vscodeMCPServersIn(file)...)
+		}
+	}
+	return servers
+}
+
 func pluginMCPServers(dir string) []string {
 	var servers []string
 	for _, file := range []string{".mcp.json", "mcp.json", filepath.Join(".github", "mcp.json")} {
@@ -127,8 +149,8 @@ func pluginMCPServers(dir string) []string {
 	return servers
 }
 
-// workspaceMCPServers lists the servers of the files Copilot reads from the
-// working directory up to the repository root.
+// workspaceMCPServers lists the servers of the files Copilot and VS Code read,
+// from the working directory up to the repository root.
 func workspaceMCPServers(cwd string) []string {
 	if !filepath.IsAbs(cwd) {
 		return nil
@@ -137,6 +159,7 @@ func workspaceMCPServers(cwd string) []string {
 	for dir := filepath.Clean(cwd); ; dir = filepath.Dir(dir) {
 		servers = append(servers, mcpServersIn(filepath.Join(dir, ".mcp.json"))...)
 		servers = append(servers, mcpServersIn(filepath.Join(dir, ".github", "mcp.json"))...)
+		servers = append(servers, vscodeMCPServersIn(filepath.Join(dir, ".vscode", "mcp.json"))...)
 		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil || dir == filepath.Dir(dir) {
 			return servers
 		}
@@ -151,6 +174,17 @@ func mcpServersIn(path string) []string {
 		return nil
 	}
 	return objectKeys(f.MCPServers)
+}
+
+// vscodeMCPServersIn reads VS Code's own format, which names the object "servers".
+func vscodeMCPServersIn(path string) []string {
+	var f struct {
+		Servers json.RawMessage `json:"servers"`
+	}
+	if !readJSONC(path, &f) {
+		return nil
+	}
+	return objectKeys(f.Servers)
 }
 
 func objectKeys(raw json.RawMessage) []string {

@@ -22,6 +22,10 @@ func copilotDirs(t *testing.T) (home, repo string) {
 	t.Helper()
 	home, repo = t.TempDir(), t.TempDir()
 	t.Setenv("COPILOT_HOME", home)
+	config := t.TempDir()
+	for _, env := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
+		t.Setenv(env, config)
+	}
 	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -40,6 +44,17 @@ func TestResolveMCPTool(t *testing.T) {
 	writeFile(t, `{"mcpServers": {"plugin-bare": {}}}`, home, "installed-plugins", "market", "three", "mcp.json")
 	writeFile(t, `{"mcpServers": {"repo-root": {}, "wiki-delete": {}}}`, repo, ".mcp.json")
 	writeFile(t, `{"mcpServers": {"repo-github": {}}}`, repo, "pkg", ".github", "mcp.json")
+	writeFile(t, `{
+	  // VS Code format
+	  "servers": {"repo-vscode": {"type": "stdio"}, "azure-devops-list": {}},
+	}`, repo, ".vscode", "mcp.json")
+	config, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, `{"servers": {"user-vscode": {}}, "inputs": []}`, config, "Code", "User", "mcp.json")
+	writeFile(t, `{"servers": {"user-profile": {}}}`, config, "Code", "User", "profiles", "abc123", "mcp.json")
+	writeFile(t, `{"servers": {"user-insiders": {}}}`, config, "Code - Insiders", "User", "mcp.json")
 	cwd := filepath.Join(repo, "pkg", "api")
 
 	for _, tc := range []struct{ name, error, server, tool string }{
@@ -55,6 +70,11 @@ func TestResolveMCPTool(t *testing.T) {
 		{name: "plugin-file-run", server: "plugin-file", tool: "run"},
 		{name: "repo-root-run", server: "repo-root", tool: "run"},
 		{name: "repo-github-run", server: "repo-github", tool: "run"},
+		{name: "repo-vscode-run", server: "repo-vscode", tool: "run"},
+		{name: "azure-devops-list-items", server: "azure-devops", tool: "list-items"},
+		{name: "user-vscode-run", server: "user-vscode", tool: "run"},
+		{name: "user-profile-run", server: "user-profile", tool: "run"},
+		{name: "user-insiders-run", server: "user-insiders", tool: "run"},
 		{name: "un-known-delete_item", server: "un", tool: "known-delete_item"},
 		{name: "un-known-run", error: `"MCP server 'un-known': boom"`, server: "un-known", tool: "run"},
 		{name: "view"},
