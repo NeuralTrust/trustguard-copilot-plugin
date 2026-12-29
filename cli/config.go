@@ -69,11 +69,9 @@ func defaultConfigPath() string {
 	return filepath.Join(home, ".trustguard", "copilot.json")
 }
 
-// systemConfigPath is the managed (MDM-deployed) config location.
-func systemConfigPath() string {
-	if p := os.Getenv("TRUSTGUARD_COPILOT_SYSTEM_CONFIG"); p != "" {
-		return p
-	}
+// defaultSystemConfigPath is where MDM deploys the managed config. A variable
+// so tests can place it.
+var defaultSystemConfigPath = func() string {
 	switch runtime.GOOS {
 	case "darwin":
 		return "/Library/Application Support/TrustGuard/copilot.json"
@@ -88,21 +86,35 @@ func systemConfigPath() string {
 	}
 }
 
+// readSystemConfig reads the managed config. TRUSTGUARD_COPILOT_SYSTEM_CONFIG
+// names another file only on a device whose standard location is not managed.
+func readSystemConfig() Config {
+	cfg := readManaged(defaultSystemConfigPath())
+	if p := os.Getenv("TRUSTGUARD_COPILOT_SYSTEM_CONFIG"); p != "" && !cfg.managed {
+		return readManaged(p)
+	}
+	return cfg
+}
+
+func readManaged(path string) Config {
+	cfg := Config{}
+	if raw, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(raw, &cfg)
+		cfg.managed = strings.TrimSpace(cfg.APIKey) != "" || strings.TrimSpace(cfg.Broker) != ""
+	}
+	return cfg
+}
+
 // loadConfig layers configuration for two deployment modes:
 //
 //   - Managed (enterprise): the MDM system file carries an api_key or a
 //     broker setting. The key, its data_url, fail_mode, transform_action,
-//     events and the broker settings are locked — user file and env cannot
-//     replace them. Soft prefs (timeout, consumer_id) still layer normally.
+//     events, timeout, max_content_bytes and the broker settings are locked —
+//     user file and env cannot replace them. Soft prefs (report_notice,
+//     consumer_id) still layer normally.
 //   - Local / BYO: no managed key. User file then env win, as before.
 func loadConfig() Config {
-	cfg := Config{}
-	if raw, err := os.ReadFile(systemConfigPath()); err == nil {
-		_ = json.Unmarshal(raw, &cfg)
-		if strings.TrimSpace(cfg.APIKey) != "" || strings.TrimSpace(cfg.Broker) != "" {
-			cfg.managed = true
-		}
-	}
+	cfg := readSystemConfig()
 
 	overlay := Config{}
 	if path := defaultConfigPath(); path != "" {
@@ -138,10 +150,10 @@ func applyOverlay(cfg *Config, overlay Config) {
 	if overlay.ReportNotice != nil {
 		cfg.ReportNotice = overlay.ReportNotice
 	}
-	if overlay.TimeoutMS > 0 {
+	if overlay.TimeoutMS > 0 && !cfg.managed {
 		cfg.TimeoutMS = overlay.TimeoutMS
 	}
-	if overlay.MaxContentBytes > 0 {
+	if overlay.MaxContentBytes > 0 && !cfg.managed {
 		cfg.MaxContentBytes = overlay.MaxContentBytes
 	}
 	if overlay.ConsumerID != "" {
@@ -171,7 +183,7 @@ func applyEnv(cfg *Config) {
 	if v := os.Getenv("TRUSTGUARD_TRANSFORM_ACTION"); v != "" && !cfg.managed {
 		cfg.TransformAction = v
 	}
-	if v := os.Getenv("TRUSTGUARD_TIMEOUT_MS"); v != "" {
+	if v := os.Getenv("TRUSTGUARD_TIMEOUT_MS"); v != "" && !cfg.managed {
 		if ms, err := strconv.Atoi(v); err == nil {
 			cfg.TimeoutMS = ms
 		}
