@@ -65,10 +65,11 @@ server's own tool name and `attributes.copilot.tool_name` as
 `mcp__<server>__<tool>`; `toolName` stays as Copilot sent it. Both halves can
 contain `-`, so the server is looked up, in this order, in:
 
-1. `mcp-config.json` in `$COPILOT_HOME` or `~/.copilot`, installed plugins, and
-   Copilot's built-in servers.
-2. `.mcp.json` and `.github/mcp.json`, from the working directory up to the
-   repository root.
+1. `mcp-config.json` in `$COPILOT_HOME` or `~/.copilot`, installed plugins, the
+   `mcp.json` of your VS Code and VS Code Insiders profiles, and Copilot's
+   built-in servers.
+2. `.mcp.json`, `.github/mcp.json` and `.vscode/mcp.json`, from the working
+   directory up to the repository root.
 
 If none of them has the server, the text before the first `-` is the server and
 the rest is the tool. The hook keeps only the server names from these files,
