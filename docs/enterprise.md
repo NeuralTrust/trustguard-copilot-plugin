@@ -19,12 +19,12 @@ the collector at runtime:
 | Linux | `/opt/trustguard/bin/trustguard-copilot` or `/usr/local/bin/trustguard-copilot` | `/etc/trustguard/copilot.json` |
 | Windows | `%ProgramData%\TrustGuard\bin\trustguard-copilot.exe` | `%ProgramData%\TrustGuard\copilot.json` |
 
-Set `TRUSTGUARD_COPILOT_BIN` to override the lookup for a non-standard image.
+On an image with none of these paths, `TRUSTGUARD_COPILOT_BIN` names the collector.
 
 Because Copilot treats a non-zero `preToolUse` exit as a deny, the wrapper
 distinguishes two failures on purpose: if the collector is **not installed** the
 event is allowed, so a machine mid-provisioning is not bricked; if the collector
-**is installed and fails**, the event is enforced (the policy
+**is installed and fails** or gives no valid answer, the event is enforced (the policy
 notice for `userPromptTransformed`, `deny` for `preToolUse`, untrusted context
 for `postToolUse` and `postToolUseFailure`). The Windows commands apply the same rule
 with a `Test-Path` guard.
@@ -84,5 +84,7 @@ release that supports the events in the policy file.
 - Agent tool calls: covered by `preToolUse`, `postToolUse` and
   `postToolUseFailure`.
 - Inline completions / ghost text: not exposed to hooks.
+- Images and documents: see the root README.
+- A subagent's events carry the session of the agent that started it.
 - Tool output can only be marked as untrusted after execution; `postToolUse`
   cannot undo the call.

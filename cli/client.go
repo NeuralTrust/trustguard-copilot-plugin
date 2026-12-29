@@ -11,7 +11,8 @@ import (
 	"strings"
 )
 
-const maxResponseBytes = 1 << 20
+// maxResponseBytes leaves room for a masked payload that repeats the attachments.
+const maxResponseBytes = 16 << 20
 
 // brokerHook is the hook type the TrustSensor broker evaluates for.
 const brokerHook = "copilot"
@@ -120,7 +121,25 @@ func (c *guardClient) Evaluate(ctx context.Context, req EvaluateRequest) (*Evalu
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return nil, fmt.Errorf("decode evaluate response: %w", err)
 	}
-	return &parsed, nil
+	return parsed.valid()
+}
+
+// valid refuses an answer that is JSON but no verdict, such as another
+// service's: reading it as an allow would skip the fail mode.
+func (r *EvaluateResponse) valid() (*EvaluateResponse, error) {
+	switch r.Status {
+	case "allow", "report", "skip", "transform", "ask", "block":
+		return r, nil
+	}
+	return nil, fmt.Errorf("trustguard answered no verdict (status %q)", clip(r.Status, 32))
+}
+
+// attachmentLimit is how many bytes of files one request can carry.
+func (c *guardClient) attachmentLimit(ctx context.Context) int64 {
+	if c.servedByBroker(ctx) {
+		return maxBrokerAttachmentBytes
+	}
+	return maxAttachmentBytes
 }
 
 // servedByBroker reports whether the TrustSensor broker serves this hook on

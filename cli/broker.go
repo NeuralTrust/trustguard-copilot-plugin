@@ -108,7 +108,7 @@ func viaBroker(ctx context.Context, endpoint string, body []byte) (*EvaluateResp
 	if err := json.Unmarshal(ans.Body, &parsed); err != nil {
 		return nil, fmt.Errorf("decode evaluate response: %w", err)
 	}
-	return &parsed, nil
+	return parsed.valid()
 }
 
 // brokerServes reports whether the broker at endpoint evaluates this hook on the device now (its ping lists the hook).

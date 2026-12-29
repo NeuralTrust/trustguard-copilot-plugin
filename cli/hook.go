@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -40,6 +43,9 @@ type hookInput struct {
 	ToolResult   json.RawMessage `json:"tool_result"`
 
 	NativeSessionID  string          `json:"sessionId"`
+	NativeToolCallID string          `json:"toolCallId"`
+	AgentID          string          `json:"agentId"`
+	ParentAgentID    string          `json:"parentAgentId"`
 	NativeToolName   string          `json:"toolName"`
 	NativeToolArgs   json.RawMessage `json:"toolArgs"`
 	NativeToolResult json.RawMessage `json:"toolResult"`
@@ -48,8 +54,10 @@ type hookInput struct {
 	Error json.RawMessage `json:"error"`
 
 	native bool
-	// mcpTool is the MCP server's own name for the tool of a native event.
-	mcpTool string
+	// mcpServer and mcpTool are the MCP server's name in Copilot's
+	// configuration and its own name for the tool of a native event.
+	mcpServer string
+	mcpTool   string
 }
 
 // hookOutput supports Copilot-native flat decisions and VS Code-compatible
@@ -120,11 +128,53 @@ func runHookForEvent(stdin io.Reader, stdout io.Writer, cfg Config, event string
 		// TrustGuard places an MCP call by the mcp__<server>__<tool> form in tool_name.
 		attrs["tool_name"] = in.ToolName
 	}
-	out := decideEvent(cfg, in, attrs)
-	if err := json.NewEncoder(stdout).Encode(out); err != nil {
+	in.stampHook(attrs)
+	encoded, err := json.Marshal(decideEvent(cfg, in, attrs))
+	if err != nil {
+		return fmt.Errorf("encode hook output: %w", err)
+	}
+	if _, err := stdout.Write(append(asciiJSON(encoded), '\n')); err != nil {
 		return fmt.Errorf("write hook output: %w", err)
 	}
 	return nil
+}
+
+// asciiJSON escapes every non-ASCII character of a JSON text, so the output
+// reads the same whatever code page the shell between the hook and Copilot uses.
+func asciiJSON(raw []byte) []byte {
+	out := make([]byte, 0, len(raw))
+	for _, r := range string(raw) {
+		switch {
+		case r < utf8.RuneSelf:
+			out = append(out, byte(r))
+		case r > 0xFFFF:
+			hi, lo := utf16.EncodeRune(r)
+			out = fmt.Appendf(out, `\u%04x\u%04x`, hi, lo)
+		default:
+			out = fmt.Appendf(out, `\u%04x`, r)
+		}
+	}
+	return out
+}
+
+// stampHook adds what Copilot's native payload leaves out or names in its own
+// way, under the names the other TrustGuard plugins use.
+func (in hookInput) stampHook(attrs map[string]any) {
+	set := func(key, value string) {
+		if _, sent := attrs[key]; !sent && value != "" {
+			attrs[key] = value
+		}
+	}
+	name := in.HookEventName
+	if name == "UserPromptTransformed" {
+		name = "UserPromptSubmit"
+	}
+	set("hook_event_name", name)
+	set("tool_use_id", in.NativeToolCallID)
+	set("agent_id", in.AgentID)
+	if integrationVersion != "dev" {
+		set("plugin_version", integrationVersion)
+	}
 }
 
 func (in *hookInput) normalize(event string) {
@@ -162,14 +212,21 @@ func (in *hookInput) normalize(event string) {
 		in.ToolResult = in.NativeToolResult
 	}
 	if in.native {
+		// A subagent's events carry its own id as the session. They belong to
+		// the session that started it.
+		if in.ParentAgentID != "" && in.SessionID == in.AgentID {
+			in.SessionID = in.ParentAgentID
+		}
 		if server, tool, ok := in.resolveMCPTool(); ok {
-			in.ToolName, in.mcpTool = "mcp__"+server+"__"+tool, tool
+			in.ToolName, in.mcpServer, in.mcpTool = "mcp__"+server+"__"+tool, server, tool
 		}
 	}
 }
 
 func decideEvent(cfg Config, in hookInput, hookAttrs map[string]any) hookOutput {
-	ctx, cancel := context.WithTimeout(context.Background(), cfg.timeout())
+	hookCtx, cancelHook := context.WithTimeout(context.Background(), hookTimeout)
+	defer cancelHook()
+	ctx, cancel := context.WithTimeout(hookCtx, cfg.timeout())
 	defer cancel()
 	client := newGuardClient(cfg)
 
@@ -180,6 +237,10 @@ func decideEvent(cfg Config, in hookInput, hookAttrs map[string]any) hookOutput 
 	if !ok {
 		return skipOutput(ctx, cfg, client, in)
 	}
+	files := in.attachments()
+	if len(files) > 0 && in.HookEventName != "PreToolUse" {
+		return decideFiles(hookCtx, cfg, in, req, files)
+	}
 
 	// Without a key and without a broker that serves this hook, Evaluate
 	// returns errNoKey: the fail mode, as for a missing key before the broker.
@@ -187,7 +248,73 @@ func decideEvent(cfg Config, in hookInput, hookAttrs map[string]any) hookOutput 
 	if err != nil {
 		return failModeOutput(cfg, in, err)
 	}
-	return toHookOutput(in, applyVerdict(cfg, res))
+	call := toHookOutput(in, applyVerdict(cfg, res))
+	if len(files) == 0 || denied(call) {
+		return call
+	}
+	// The tool call was evaluated above. What the file adds to the model's
+	// input is evaluated apart, where Controls on model input apply.
+	req.Protocol = "llm"
+	req.Payload = map[string]any{"messages": []any{map[string]any{
+		"role": "tool", "content": "File read: " + filepath.Base(files[0].path),
+	}}}
+	file := decideFiles(hookCtx, cfg, in, req, files)
+	switch {
+	case denied(file):
+		return file
+	case call.ModifiedArgs != nil && asks(file):
+		// Copilot takes one or the other: an approval would run the original arguments.
+		return toHookOutput(in, verdict{permission: permissionDeny})
+	case call.ModifiedArgs != nil || asks(call):
+		return call
+	}
+	return file
+}
+
+func denied(out hookOutput) bool { return out.decision() == permissionDeny }
+
+func asks(out hookOutput) bool { return out.decision() == permissionAsk }
+
+// decision is the permission a preToolUse output states in either shape.
+func (out hookOutput) decision() string {
+	if out.HookSpecificOutput != nil {
+		return out.HookSpecificOutput.PermissionDecision
+	}
+	return out.PermissionDecision
+}
+
+// decideFiles evaluates req with files attached. A file that cannot be sent
+// follows the fail mode.
+func decideFiles(hookCtx context.Context, cfg Config, in hookInput, req EvaluateRequest, files []attachment) hookOutput {
+	cfg.TimeoutMS = max(cfg.TimeoutMS, int(attachmentTimeout.Milliseconds()))
+	ctx, cancel := context.WithTimeout(hookCtx, cfg.timeout())
+	defer cancel()
+	client := newGuardClient(cfg)
+
+	attached, err := attachmentPayload(files, client.attachmentLimit(ctx))
+	switch {
+	case err == nil:
+		req.Payload["attachments"] = attached
+	case cfg.FailMode == "closed":
+		return failModeOutput(cfg, in, err)
+	default:
+		logf("evaluating without the file (%s): %v", in.HookEventName, err)
+		reason := "unreadable"
+		if errors.Is(err, errAttachmentTooLarge) {
+			reason = "too_large"
+		}
+		if copilot, ok := req.Attributes["copilot"].(map[string]any); ok {
+			copilot["attachment_error"] = reason
+		}
+	}
+	res, err := client.Evaluate(ctx, req)
+	if err != nil {
+		return failModeOutput(cfg, in, err)
+	}
+	v := applyVerdict(cfg, res)
+	// Copilot reads the file itself, so a mask cannot be applied to it.
+	v.masked = nil
+	return toHookOutput(in, v)
 }
 
 // skipOutput answers an event the hook does not evaluate (disabled, or
@@ -242,6 +369,7 @@ func buildEvaluateRequest(cfg Config, in hookInput, hookAttrs map[string]any) (E
 			return base, true
 		}
 		base.Protocol = "mcp"
+		in.stampMCPServer(base.Attributes)
 		base.Payload = map[string]any{
 			"jsonrpc": "2.0",
 			"id":      1,
@@ -273,6 +401,7 @@ func buildEvaluateRequest(cfg Config, in hookInput, hookAttrs map[string]any) (E
 			"result":  result,
 		}
 		stampToolName(base.Attributes, in.callName())
+		in.stampMCPServer(base.Attributes)
 		return base, true
 
 	case "PostToolUseFailure":
@@ -291,6 +420,7 @@ func buildEvaluateRequest(cfg Config, in hookInput, hookAttrs map[string]any) (E
 			},
 		}
 		stampToolName(base.Attributes, in.callName())
+		in.stampMCPServer(base.Attributes)
 		return base, true
 	}
 	return base, false
@@ -769,6 +899,27 @@ func stampToolName(attrs map[string]any, toolName string) {
 		return
 	}
 	attrs["tool"] = map[string]any{"name": toolName}
+}
+
+// stampMCPServer adds the connection an MCP call goes through: the server's
+// name and, when Copilot's configuration states only one, its address or that
+// it is a local process.
+func (in hookInput) stampMCPServer(attrs map[string]any) {
+	if in.mcpServer == "" {
+		return
+	}
+	tool, _ := attrs["tool"].(map[string]any)
+	if tool == nil {
+		tool = map[string]any{}
+		attrs["tool"] = tool
+	}
+	tool["server"] = in.mcpServer
+	switch conn := in.mcpConnection(); {
+	case conn.local:
+		tool["server_transport"] = "stdio"
+	case conn.url != "":
+		tool["server_url"] = conn.url
+	}
 }
 
 // hookContentFields are the stdin fields that hold what an event is evaluated
