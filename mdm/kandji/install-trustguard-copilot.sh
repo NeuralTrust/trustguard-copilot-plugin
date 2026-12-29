@@ -6,7 +6,7 @@ set -euo pipefail
 : "${TRUSTGUARD_DATA_URL:=https://REPLACE_ME_DATA_PLANE}"
 : "${TRUSTGUARD_API_KEY:=tgk_REPLACE_ME}"
 : "${TRUSTGUARD_FAIL_MODE:=closed}"
-: "${TRUSTGUARD_COPILOT_VERSION:=0.1.5}"
+: "${TRUSTGUARD_COPILOT_VERSION:=0.1.6}"
 : "${TRUSTGUARD_DOWNLOAD_BASE:=https://github.com/NeuralTrust/trustguard-copilot-plugin/releases/download}"
 : "${TRUSTGUARD_LOCAL_BINARY:=}"
 : "${TRUSTGUARD_BINARY_SHA256:=}"
