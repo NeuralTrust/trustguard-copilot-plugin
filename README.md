@@ -83,7 +83,11 @@ The hook sends TrustGuard the files the text of an event does not show, as
 | The file | When it is evaluated | On a block |
 | --- | --- | --- |
 | Image or document (PDF, Word, Excel, PowerPoint) read with `view` | `preToolUse`, before the read | The read is denied |
-| Image mentioned in a prompt with `@path` | `userPromptTransformed` | The prompt text is replaced |
+| Image or document sent with a prompt: attached, pasted or mentioned with `@path` | `userPromptTransformed` | The prompt is replaced by a notice that covers its files |
+
+The prompt event does not carry its files. The hook takes them from the session
+log Copilot keeps in `$COPILOT_HOME/session-state/<session>/events.jsonl`
+(`~/.copilot` by default), where they appear about 60 ms after the hook starts.
 
 A text file needs no attachment: `postToolUse` evaluates its content. A mask
 on a file is applied as a deny. These evaluations may take up to 20 seconds.
