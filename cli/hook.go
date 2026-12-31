@@ -49,6 +49,7 @@ type hookInput struct {
 	NativeToolName   string          `json:"toolName"`
 	NativeToolArgs   json.RawMessage `json:"toolArgs"`
 	NativeToolResult json.RawMessage `json:"toolResult"`
+	Timestamp        json.RawMessage `json:"timestamp"`
 
 	// Error is the text the model receives when a tool call fails.
 	Error json.RawMessage `json:"error"`
@@ -93,6 +94,12 @@ const (
 	// blockedPromptNotice is the only user text the model receives when a
 	// prompt is denied. Copilot still runs the turn and answers this notice.
 	blockedPromptNotice = "[Message blocked by your organization's security policy]"
+
+	// blockedFilesNotice is blockedPromptNotice for a prompt with files.
+	blockedFilesNotice = "[Message blocked by your organization's security policy. The files attached to it are blocked too: do not read, describe, quote or use them. Tell the user that the message was blocked.]"
+
+	// filesOnlyPrompt stands for the text of a prompt that only carries files.
+	filesOnlyPrompt = "Files attached without a message"
 )
 
 // verdict is the event-agnostic decision derived from an evaluate response.
@@ -226,20 +233,31 @@ func (in *hookInput) normalize(event string) {
 func decideEvent(cfg Config, in hookInput, hookAttrs map[string]any) hookOutput {
 	hookCtx, cancelHook := context.WithTimeout(context.Background(), hookTimeout)
 	defer cancelHook()
+	enabled := cfg.eventEnabled(in.HookEventName)
+	var files []attachment
+	if enabled {
+		files = in.attachments()
+	}
 	ctx, cancel := context.WithTimeout(hookCtx, cfg.timeout())
 	defer cancel()
 	client := newGuardClient(cfg)
 
-	if !cfg.eventEnabled(in.HookEventName) {
+	if !enabled {
 		return skipOutput(ctx, cfg, client, in)
+	}
+	if len(files) > 0 && in.HookEventName == "UserPromptTransformed" && strings.TrimSpace(in.userAuthoredPrompt()) == "" {
+		in.Prompt = filesOnlyPrompt
 	}
 	req, ok := buildEvaluateRequest(cfg, in, hookAttrs)
 	if !ok {
 		return skipOutput(ctx, cfg, client, in)
 	}
-	files := in.attachments()
 	if len(files) > 0 && in.HookEventName != "PreToolUse" {
-		return decideFiles(hookCtx, cfg, in, req, files)
+		out := decideFiles(hookCtx, cfg, in, req, files)
+		if out.ModifiedTransformedPrompt == blockedPromptNotice {
+			out.ModifiedTransformedPrompt = blockedFilesNotice
+		}
+		return out
 	}
 
 	// Without a key and without a broker that serves this hook, Evaluate

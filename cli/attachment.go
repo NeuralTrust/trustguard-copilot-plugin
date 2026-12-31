@@ -44,23 +44,36 @@ var documentTypes = map[string]string{
 	".tiff": "image/tiff",
 }
 
-// attachment is a local file an event gives the model.
+// attachment is a file an event gives the model.
 type attachment struct {
 	path        string
 	contentType string
 	size        int64
+	// data is the content when the session log has it; otherwise path is read.
+	data []byte
+	// err is why the content of a file the model receives is unknown.
+	err error
 }
 
 // promptMention is a file named with @ in a prompt, at the start of a word.
 var promptMention = regexp.MustCompile(`(?:^|[\s("'\x60])@([^\s"'\x60]+)`)
 
-// attachments lists the files the event is about to give the model. Copilot
-// sends the images a prompt mentions with it; every other mentioned file
-// travels as a path and is read later with a tool, which has its own event.
+// attachments lists the files the event is about to give the model. The
+// session log has the ones sent with a prompt. Without it, only the images the
+// prompt mentions are known: every other mentioned file travels as a path and
+// is read later with a tool, which has its own event.
 func (in hookInput) attachments() []attachment {
 	var files []attachment
 	switch in.HookEventName {
 	case "UserPromptSubmit", "UserPromptTransformed":
+		var earlier []attachment
+		if in.HookEventName == "UserPromptTransformed" {
+			sent, before, ok := in.promptFiles()
+			if ok && (len(sent) > 0 || !in.saysFilesAttached()) {
+				return sent
+			}
+			earlier = before
+		}
 		seen := map[string]bool{}
 		for _, m := range promptMention.FindAllStringSubmatch(in.userAuthoredPrompt(), -1) {
 			for _, name := range []string{m[1], strings.TrimRight(m[1], ".,;:!?)]}")} {
@@ -75,6 +88,13 @@ func (in hookInput) attachments() []attachment {
 			if len(files) == maxPromptImages {
 				break
 			}
+		}
+		switch {
+		case len(files) > 0 || !in.saysFilesAttached():
+		case len(earlier) > 0:
+			files = earlier
+		default:
+			files = append(files, attachment{err: errAttachmentUnreadable})
 		}
 	case "PreToolUse":
 		switch in.ToolName {
@@ -132,7 +152,11 @@ func sniffDocument(path string) string {
 	defer f.Close()
 	head := make([]byte, 512)
 	n, _ := io.ReadFull(f, head)
-	contentType := http.DetectContentType(head[:n])
+	return sniffDocumentType(head[:n])
+}
+
+func sniffDocumentType(head []byte) string {
+	contentType := http.DetectContentType(head)
 	if contentType == "application/pdf" || strings.HasPrefix(contentType, "image/") {
 		return contentType
 	}
@@ -144,15 +168,21 @@ func sniffDocument(path string) string {
 func attachmentPayload(files []attachment, limit int64) ([]any, error) {
 	var total int64
 	for _, a := range files {
+		if a.err != nil {
+			return nil, a.err
+		}
 		if total += a.size; total > limit {
 			return nil, errAttachmentTooLarge
 		}
 	}
 	out := make([]any, 0, len(files))
 	for _, a := range files {
-		data, err := readAtMost(a.path, limit)
-		if err != nil {
-			return nil, err
+		data := a.data
+		if data == nil {
+			var err error
+			if data, err = readAtMost(a.path, limit); err != nil {
+				return nil, err
+			}
 		}
 		out = append(out, map[string]any{
 			"filename":     filepath.Base(a.path),
